@@ -92,3 +92,19 @@ test('initRedlinez: a cancelled call never mounts, and an older call cannot repl
   apiD.destroy();
   assert.equal(roots(), 0);
 });
+
+test("the website's Screenshots setting on the server: off wins, on (default) keeps the prop", async () => {
+  const { initRedlinez } = await import('../src/core.js');
+  const serve = (cfg) => { globalThis.fetch = async (url) => (String(url).includes('/api/config') ? new Response(JSON.stringify(cfg), { status: 200 }) : new Response('{}', { status: 404 })); };
+  const check = async (cfg, props, expected, why) => {
+    serve(cfg);
+    const api = await initRedlinez({ ...PROPS, ...props });
+    assert.equal(api.screenshots, expected, why);
+    api.destroy();
+  };
+  await check({ enabled: true, screenshots: 'off' }, {}, false, 'off on the server → no screenshots');
+  await check({ enabled: true, screenshots: 'off' }, { screenshot: true }, false, 'off on the server beats the prop');
+  await check({ enabled: true, screenshots: 'on' }, {}, true, 'on by default');
+  await check({ enabled: true }, {}, true, 'an older server without the setting → on');
+  await check({ enabled: true, screenshots: 'on' }, { screenshot: false }, false, 'the site can still turn them off itself');
+});

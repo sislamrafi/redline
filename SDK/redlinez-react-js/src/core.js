@@ -8,7 +8,7 @@ import { installDiagnostics, readDiagnostics } from './diagnostics.js';
 import { ACCENT, bboxOf, simplify, pathLength, svgPath, markBounds, badgePoint } from './shapes.js';
 import { createOutbox, openBackend, classifyResponse, newClientId } from './outbox.js';
 
-export const SDK_VERSION = '0.4.1';
+export const SDK_VERSION = '0.4.2';
 export const LOCAL_SERVER = 'http://localhost:4480';
 export const CLOUD_SERVER = 'https://api.redlinez.dev';
 const HOST_TAG = 'redlinez-root';
@@ -1420,6 +1420,8 @@ export function mountRedlinez(options = {}) {
     open, close: () => close(true),
     /** The Redlinez account signed in on this site, if any. */
     get account() { return auth?.user || null; },
+    /** Whether a screenshot is taken with each submission (the prop, unless the website's server setting is Off). */
+    get screenshots() { return Boolean(opt.screenshot); },
     /** Open marking mode with the history panel showing. */
     history: () => { open(); toggleHistory(true); },
     setUser(next, signature) { user = next || null; userSignature = signature; },
@@ -1480,5 +1482,8 @@ export async function initRedlinez(options = {}, isCancelled = () => false) {
   if (isCancelled() || generation !== initGeneration) return null;
   if (remote === null) console.info(`[redlinez] Server ${serverUrl} is not reachable right now; feedback will be kept in this browser until it is.`);
   if (remote && remote.enabled === false) return null;
-  return mountRedlinez({ ...options, mode: remote?.mode && remote.mode !== 'off' ? remote.mode : mode, serverUrl, invite });
+  // The website's Screenshots setting on the server wins over the prop when it is "off"
+  // (the server would drop the images anyway). The prop can still turn them off locally.
+  const screenshot = remote?.screenshots === 'off' ? false : options.screenshot;
+  return mountRedlinez({ ...options, ...(screenshot === undefined ? {} : { screenshot }), mode: remote?.mode && remote.mode !== 'off' ? remote.mode : mode, serverUrl, invite });
 }

@@ -84,7 +84,7 @@ env file. To collect feedback on a deployed site, set the mode to `team` or `pub
 | `position` | | `right` | Corner the button starts in: `right` or `left` (people can drag it anywhere) |
 | `label` | | `Redline` | Text on the button |
 | `maskInputs` | | `true` | Replace typed text with dots in screenshots |
-| `screenshot` | | `true` | Capture a screenshot with each submission |
+| `screenshot` | | `true` | Capture a screenshot with each submission. The website's **Screenshots** setting on the Redlinez server (dashboard → Websites → your site → Settings) overrides it when set to Off |
 | `build` | `NEXT_PUBLIC_REDLINEZ_COMMIT` | | `{ commit, branch, version }` attached to each mark |
 
 Create React App reads `REACT_APP_REDLINEZ_MODE`, `REACT_APP_REDLINEZ_SERVER_URL` and `REACT_APP_REDLINEZ_PROJECT_KEY`.
@@ -264,6 +264,8 @@ initRedlinez({ mode: 'dev', serverUrl: 'http://localhost:4480' });
 
 ## Changes
 
+- **0.4.2** — Follows the website's **Screenshots** setting on the Redlinez server (on by default). When the owner
+  switches it off on the dashboard, no screenshot is taken, without changing the site's code.
 - **0.4.1** — Fix: in development (React Strict Mode) the Redline button sometimes did not appear, most often in
   Safari/WebKit. Strict Mode runs the mount effect twice; when the second run's config request finished first, the
   first run replaced the widget and then removed itself. Now only the newest call mounts, and a cancelled one never

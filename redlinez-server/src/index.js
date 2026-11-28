@@ -156,7 +156,7 @@ export function createApp(overrides = {}, env = process.env) {
     throw new HttpError(403, `Origin ${origin || '(none)'} is not allowed for the website "${project.name}". ` +
       `Add it on ${config.baseUrl} → Websites → ${project.name} → Allowed origins.`);
   }
-  const publicProject = (p) => ({ id: p.id, name: p.name, key: p.key, mode: p.mode, allowedOrigins: p.allowedOrigins, monthlyLimit: p.monthlyLimit, createdAt: p.createdAt, hasInvite: Boolean(p.inviteToken), ownerId: p.ownerId });
+  const publicProject = (p) => ({ id: p.id, name: p.name, key: p.key, mode: p.mode, screenshots: p.screenshots, allowedOrigins: p.allowedOrigins, monthlyLimit: p.monthlyLimit, createdAt: p.createdAt, hasInvite: Boolean(p.inviteToken), ownerId: p.ownerId });
 
   // ---------- public endpoints (called by the SDK from any page) ----------
   function getConfig(req, res, url) {
@@ -165,7 +165,7 @@ export function createApp(overrides = {}, env = process.env) {
     const invite = url.searchParams.get('invite') || '';
     let enabled = project.mode !== 'off';
     if (enabled && project.mode === 'team' && project.inviteToken && !safeEqual(invite, project.inviteToken)) enabled = false;
-    send(res, 200, { enabled, mode: project.mode, project: project.name, server: 'redlinez-server', version: VERSION }, CORS);
+    send(res, 200, { enabled, mode: project.mode, screenshots: project.screenshots, project: project.name, server: 'redlinez-server', version: VERSION }, CORS);
   }
 
   async function ingest(req, res, url) {
@@ -194,6 +194,8 @@ export function createApp(overrides = {}, env = process.env) {
     }
     // Signed in from the widget: the server, not the page, says who this is. Such a token only exists for people with
     // access to this website (owner, team, admin), so their feedback skips the Approve step even in public mode.
+    // Screenshots switched off for this website: whatever an (older) SDK sends, no image is stored.
+    if (project.screenshots === 'off') { delete body.images; for (const m of Array.isArray(body.marks) ? body.marks : []) delete m.crop; }
     const signedIn = widgetUser(req, project);
     if (signedIn) body.reporter = { ...(body.reporter || {}), id: `rlz:${signedIn.id}`, name: signedIn.name || signedIn.email, email: signedIn.email, signature: undefined, redlinezUser: true };
     else if (body.reporter && typeof body.reporter === 'object') {
@@ -455,7 +457,7 @@ export function createApp(overrides = {}, env = process.env) {
         owner: pr.ownerId ? (({ id, email, name }) => ({ id, email, name }))(store.getUser(pr.ownerId) || {}) : null,
         effectiveLimit: pr.monthlyLimit ?? config.monthlyLimit,
       });
-      const pick = (b) => Object.fromEntries(['name', 'mode', 'domains', 'inviteToken', 'monthlyLimit'].filter((k) => k in (b || {})).map((k) => [k, b[k]]));
+      const pick = (b) => Object.fromEntries(['name', 'mode', 'domains', 'inviteToken', 'monthlyLimit', 'screenshots'].filter((k) => k in (b || {})).map((k) => [k, b[k]]));
       if (p === '/api/projects' && m === 'GET') {
         const list = auth.role === 'user' ? store.listProjectsFor(auth.user.id) : store.listProjects().map((x) => ({ ...x, access: 'admin' }));
         return send(res, 200, { projects: list.map((x) => ({ ...full(x), access: x.access, ...(x.access === 'member' ? { secret: undefined, inviteToken: undefined } : {}) })) });

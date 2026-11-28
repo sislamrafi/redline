@@ -195,6 +195,37 @@ await run('PDF export: the library and the module are served by the server itsel
   assert.equal((await fetch(`${base}/api/requests?status=all&limit=1000`).then(json)).body.requests.length, 3);
 });
 
+await run('screenshots: on by default for every website, the owner can switch them off', { REDLINEZ_ADMIN_TOKEN: 'admin-secret', REDLINEZ_RATE_PER_MINUTE: '0' }, async (app, base) => {
+  const owner = app.store.createUser({ email: 'own@shots.example', password: 'owner password' });
+  const mate = app.store.createUser({ email: 'mate@shots.example', password: 'mate password' });
+  const site = app.store.createProject({ name: 'Shots', ownerId: owner.user.id, domains: ['shots.example'] });
+  app.store.addMember(site.id, 'mate@shots.example');
+  const key = { 'x-redlinez-key': site.key, origin: 'https://shots.example' };
+  const cfg = () => fetch(`${base}/api/config?key=${site.key}`, { headers: { origin: 'https://shots.example' } }).then(json);
+  assert.equal((await cfg()).body.screenshots, 'on', 'on by default');
+  const withShot = await post(`${base}/api/requests`, payload(), key);
+  assert.ok(app.store.getRequest(withShot.body.id).image?.annotated, 'stored while on');
+
+  const patch = (token, body) => fetch(`${base}/api/projects/${site.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+  assert.equal((await patch(mate.apiKey, { screenshots: 'off' })).status, 403, 'a team member cannot change it');
+  assert.equal((await patch(owner.apiKey, { screenshots: 'sometimes' })).status, 400);
+  const off = await patch(owner.apiKey, { screenshots: 'off' });
+  assert.equal(off.status, 200);
+  assert.equal((await off.json()).project.screenshots, 'off');
+  assert.equal((await cfg()).body.screenshots, 'off', 'the SDK is told');
+
+  // an older SDK that still sends images: nothing is stored
+  const noShot = await post(`${base}/api/requests`, payload(), key);
+  assert.equal(noShot.status, 201);
+  const r = app.store.getRequest(noShot.body.id);
+  assert.equal(r.image, null);
+  assert.ok(r.marks.every((m) => !m.crop));
+  assert.ok(!fs.existsSync(path.join(app.config.dataDir, 'images', r.id)), 'no files written');
+
+  await patch(owner.apiKey, { screenshots: 'on' });
+  assert.equal((await cfg()).body.screenshots, 'on');
+});
+
 await run('hosted mode: tokens, project scope, public triage, limits', { REDLINEZ_ADMIN_TOKEN: 'admin-secret', REDLINEZ_RATE_PER_MINUTE: '0' }, async (app, base) => {
   const a = app.store.createProject({ name: 'A', mode: 'public', monthlyLimit: 2, allowedOrigins: ['https://a.example'] });
   const b = app.store.createProject({ name: 'B' });

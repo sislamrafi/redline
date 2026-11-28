@@ -55,6 +55,8 @@ export interface RedlinezInstance {
   /** Submissions saved in this browser that the server has not confirmed yet. */
   pending(): Promise<PendingSubmission[]>;
   setUser(user: RedlinezUser | null | undefined, signature?: string): void;
+  /** Whether a screenshot is taken with each submission (the prop, unless the website's server setting is Off). */
+  readonly screenshots: boolean;
   destroy(): void;
   readonly active: boolean;
 }

@@ -21,6 +21,7 @@ export const STATUS_LABEL = {
 };
 export const ACTIVE = ['open', 'in_progress', 'partial'];
 export const MODES = ['dev', 'team', 'public'];
+export const SCREENSHOTS = ['on', 'off'];
 export const ROLES = ['member', 'admin'];
 export const MARK_TYPES = ['element', 'box', 'pen', 'arrow', 'text'];
 
@@ -34,6 +35,7 @@ CREATE TABLE IF NOT EXISTS projects (
   invite_token TEXT,                 -- team mode: required from the page when set
   allowed_origins TEXT NOT NULL DEFAULT '*',   -- '*' or a JSON array of origins
   monthly_limit INTEGER,             -- NULL = server default
+  screenshots TEXT NOT NULL DEFAULT 'on', -- 'on' (default) = taken with each submission, 'off' = never
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS users (
@@ -248,6 +250,7 @@ export class Store {
     this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS requests_client ON requests(project_id, client_id) WHERE client_id IS NOT NULL');
     // 0.3: websites belong to a user; submissions remember which browser sent them (a hash of its reporter token).
     if (!this.db.prepare('PRAGMA table_info(projects)').all().some((c) => c.name === 'owner_id')) this.db.exec('ALTER TABLE projects ADD COLUMN owner_id TEXT');
+    if (!this.db.prepare('PRAGMA table_info(projects)').all().some((c) => c.name === 'screenshots')) this.db.exec("ALTER TABLE projects ADD COLUMN screenshots TEXT NOT NULL DEFAULT 'on'");
     if (!this.db.prepare('PRAGMA table_info(requests)').all().some((c) => c.name === 'reporter_token')) this.db.exec('ALTER TABLE requests ADD COLUMN reporter_token TEXT');
     this.db.exec('CREATE INDEX IF NOT EXISTS requests_reporter ON requests(project_id, reporter_token)');
     this.db.exec('CREATE INDEX IF NOT EXISTS projects_owner ON projects(owner_id)');
@@ -278,6 +281,7 @@ export class Store {
       inviteToken: row.invite_token || null,
       allowedOrigins: row.allowed_origins === '*' ? '*' : parse(row.allowed_origins, '*'),
       monthlyLimit: row.monthly_limit, createdAt: row.created_at, ownerId: row.owner_id || null,
+      screenshots: row.screenshots === 'off' ? 'off' : 'on',
     };
   }
   /** Websites an account can see: the ones it owns, and the ones it is a team member of. */
@@ -346,8 +350,12 @@ export class Store {
     if ('domains' in patch) p.allowedOrigins = originsForDomains(patch.domains);
     else if ('allowedOrigins' in patch) p.allowedOrigins = Array.isArray(patch.allowedOrigins) && patch.allowedOrigins.length ? strList(patch.allowedOrigins, 50, 300) : '*';
     if ('monthlyLimit' in patch) p.monthlyLimit = patch.monthlyLimit == null || patch.monthlyLimit === '' ? null : Math.max(0, Math.floor(finite(patch.monthlyLimit)));
-    this.db.prepare('UPDATE projects SET name=?, mode=?, invite_token=?, allowed_origins=?, monthly_limit=? WHERE id=?')
-      .run(p.name, p.mode, p.inviteToken, p.allowedOrigins === '*' ? '*' : JSON.stringify(p.allowedOrigins), p.monthlyLimit, id);
+    if ('screenshots' in patch) {
+      if (!SCREENSHOTS.includes(patch.screenshots)) throw new HttpError(400, `Screenshots must be ${SCREENSHOTS.join(' or ')}`);
+      p.screenshots = patch.screenshots;
+    }
+    this.db.prepare('UPDATE projects SET name=?, mode=?, invite_token=?, allowed_origins=?, monthly_limit=?, screenshots=? WHERE id=?')
+      .run(p.name, p.mode, p.inviteToken, p.allowedOrigins === '*' ? '*' : JSON.stringify(p.allowedOrigins), p.monthlyLimit, p.screenshots, id);
     return p;
   }
 

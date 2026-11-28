@@ -371,7 +371,7 @@ async function pageWebsite(id) {
     canEdit && originsSection(p, reload),
     canEdit && section('Settings',
       form(async (f) => {
-        const body = { name: f.get('name'), mode: f.get('mode') || null, inviteToken: f.get('invite') || null };
+        const body = { name: f.get('name'), mode: f.get('mode') || null, inviteToken: f.get('invite') || null, screenshots: f.get('screenshots') };
         if (isAdmin()) { body.monthlyLimit = f.get('limit'); body.ownerEmail = f.get('owner'); }
         await api(`/api/projects/${p.id}`, { method: 'PATCH', body });
         reload();
@@ -381,6 +381,10 @@ async function pageWebsite(id) {
         field('Mode', h('select', { name: 'mode' }, [['', 'Chosen by the app'], ['team', 'Team: invited people'], ['public', 'Public: anyone; visitors need approval'], ['off', 'Off']]
           .map(([v, t]) => h('option', { value: v, selected: (p.mode || '') === v }, t))), 'Overrides NEXT_PUBLIC_REDLINEZ_MODE in the app.'),
         field('Team invite token', h('input', { name: 'invite', value: p.inviteToken || '', placeholder: 'optional' }), 'People open your site once with ?redlinez=<token>.')),
+      h('div', { class: 'row' },
+        field('Screenshots', h('select', { name: 'screenshots' }, [['on', 'On: a screenshot with each feedback (default)'], ['off', 'Off: text and element details only']]
+          .map(([v, t]) => h('option', { value: v, selected: (p.screenshots || 'on') === v }, t))),
+          'The Redline button follows this. When off, the server also refuses to store any image for this website.')),
       isAdmin() && h('div', { class: 'row' },
         field('Monthly limit', h('input', { name: 'limit', type: 'number', min: 0, value: p.monthlyLimit ?? '', placeholder: 'server default' }), 'Feedback per calendar month. Empty = server default.'),
         field('Owner (email)', h('input', { name: 'owner', type: 'email', value: p.owner?.email || '' }), 'Empty = no owner (only admins see it).')),
