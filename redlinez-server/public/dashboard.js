@@ -266,7 +266,7 @@ async function pageWebsites(flash) {
   const { projects } = await api('/api/projects');
   const me = state.me;
   const rows = projects.map((p) => h('tr', {},
-    h('td', {}, h('a', { href: `/websites/${p.id}`, 'data-nav': '' }, p.name)),
+    h('td', {}, h('a', { href: `/websites/${p.id}`, 'data-nav': '' }, p.name), p.access === 'member' && h('div', { class: 'muted' }, 'team member')),
     h('td', { class: 'muted' }, p.allowedOrigins === '*' ? 'any' : p.allowedOrigins.filter((o) => !o.startsWith('https://www.')).map((o) => o.replace(/^https?:\/\//, '')).join(', ')),
     isAdmin() && h('td', { class: 'muted' }, p.owner?.email || 'no owner'),
     h('td', {}, p.mode || 'app decides'),
@@ -303,16 +303,17 @@ async function pageWebsite(id) {
   const reload = () => pageWebsite(id);
   const stat = (label, value, hot) => h('div', { class: `stat${hot ? ' hot' : ''}` }, h('b', {}, String(value)), h('span', {}, label));
   const domains = p.allowedOrigins === '*' ? '' : p.allowedOrigins.join('\n');
+  const canEdit = p.access !== 'member';
   const agentAuth = state.me.open ? '' : ` \\\n  --header "Authorization: Bearer ${state.me.user ? '<your account API key>' : p.secret}"`;
   setPage(
     h('div', { class: 'page-head' }, h('a', { href: '/websites', 'data-nav': '', class: 'back' }, '← Websites'), h('h1', {}, p.name),
-      h('p', { class: 'muted' }, `${originsText(p.allowedOrigins)}${p.owner ? ` · owner ${p.owner.email}` : ''} · created ${fmtDate(p.createdAt)}`)),
+      h('p', { class: 'muted' }, `${originsText(p.allowedOrigins)}${p.owner ? ` · owner ${p.owner.email}` : ''} · created ${fmtDate(p.createdAt)}${p.access === 'member' ? ' · you are a team member' : ''}`)),
     h('div', { class: 'stats' },
       stat('feedback in total', st.total), stat(`this month${p.effectiveLimit ? ` of ${p.effectiveLimit}` : ''}`, st.thisMonth),
       stat('for the agent', st.todo), stat('to confirm', st.review, st.review > 0), stat('to approve', st.unapproved, st.unapproved > 0),
       stat('last feedback', st.lastAt ? ago(st.lastAt) : 'never')),
     h('p', {}, h('a', { href: `/?website=${p.id}`, 'data-nav': '', class: 'btn' }, 'Open this website\'s feedback →')),
-    section('Settings',
+    canEdit && section('Settings',
       form(async (f) => {
         const body = { name: f.get('name'), domains: String(f.get('domains')).split(/[\s,]+/).filter(Boolean), mode: f.get('mode') || null, inviteToken: f.get('invite') || null };
         if (isAdmin()) { body.monthlyLimit = f.get('limit'); body.ownerEmail = f.get('owner'); }
@@ -330,6 +331,25 @@ async function pageWebsite(id) {
         field('Monthly limit', h('input', { name: 'limit', type: 'number', min: 0, value: p.monthlyLimit ?? '', placeholder: 'server default' }), 'Feedback per calendar month. Empty = server default.'),
         field('Owner (email)', h('input', { name: 'owner', type: 'email', value: p.owner?.email || '' }), 'Empty = no owner (only admins see it).')),
       h('button', { class: 'btn primary', type: 'submit' }, 'Save'))),
+    section('Team',
+      h('p', { class: 'muted' }, 'Team members see this website\'s feedback on the dashboard and through their own API key, and can sign in to the Redline button on the site to see all open feedback there. Only the owner and admins change settings.'),
+      p.members.length
+        ? h('div', { class: 'table-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, h('th', {}, 'Member'), h('th', {}, 'Added'), canEdit && h('th', {}, ''))),
+          h('tbody', {}, p.members.map((mb) => h('tr', {},
+            h('td', {}, h('b', {}, mb.email), mb.name && h('div', { class: 'muted' }, mb.name)),
+            h('td', { class: 'muted' }, new Date(mb.addedAt).toLocaleDateString()),
+            canEdit && h('td', { class: 'num' }, h('button', { class: 'btn small danger', type: 'button', onclick: async () => {
+              if (!confirm(`Remove ${mb.email} from ${p.name}? They lose access right away.`)) return;
+              await api(`/api/projects/${p.id}/members/${mb.id}`, { method: 'DELETE' }); reload();
+            } }, 'Remove')))))))
+        : h('p', { class: 'muted' }, 'No team members yet.'),
+      canEdit && form(async (f, el) => {
+        await api(`/api/projects/${p.id}/members`, { method: 'POST', body: { email: f.get('email') } });
+        el.reset(); reload();
+      }, h('div', { class: 'row' }, field('Add a member by email', h('input', { name: 'email', type: 'email', required: true, placeholder: 'teammate@example.com' }),
+        'They need an account on this server first (Users page, or sign-up if it is open).')),
+      h('button', { class: 'btn', type: 'submit' }, 'Add to team'))),
     section('Install in the app',
       h('p', { class: 'muted' }, '1. Add the package and the component:'),
       codeBlock('npm install redlinez-react-js\nnpx redlinez-react-js init'),
@@ -339,7 +359,7 @@ async function pageWebsite(id) {
     section('Connect an agent to this website',
       h('p', { class: 'muted' }, 'Run in the repository of this website. ?website= keeps the agent on this website even if your account has others.'),
       codeBlock(`claude mcp add --transport http redlinez-server "${base}/mcp?website=${encodeURIComponent(p.name)}"${agentAuth}`)),
-    section('Keys',
+    canEdit && section('Keys',
       h('dl', { class: 'facts' },
         h('dt', {}, 'Project key'), h('dd', {}, h('code', {}, p.key), ' ', copyBtn(p.key)),
         h('dd', { class: 'muted wide' }, 'Public: it goes in the app. It can only send feedback, and only from the domains above.'),
@@ -354,7 +374,7 @@ async function pageWebsite(id) {
           if (!confirm('Make a new project secret? Anything using the old secret stops working.')) return;
           await api(`/api/projects/${p.id}/rotate`, { method: 'POST', body: { which: 'secret' } }); reload();
         } }, 'Make a new project secret'))),
-    section('Danger zone',
+    canEdit && section('Danger zone',
       h('p', { class: 'muted' }, `Deleting removes this website and all ${st.total} pieces of feedback with their screenshots. It cannot be undone.`),
       h('button', { class: 'btn danger', type: 'button', onclick: async () => {
         const typed = prompt(`Type the website name (${p.name}) to delete it:`);

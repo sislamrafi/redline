@@ -7,7 +7,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { renderPrompt, progress, STATUS_LABEL, ACTIVE, MIME_BY_EXT, DETAIL_LEVELS } from './store.js';
 
-export const VERSION = '0.4.0';
+export const VERSION = '0.5.0';
 
 const INSTRUCTIONS = `Redlinez collects UI feedback that people mark directly inside a running web app: they select an element
 or draw a box, and write what should change. Each submission is an "edit request" with numbered marks.

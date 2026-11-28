@@ -162,6 +162,35 @@ A small floating **Redline** button sits in the bottom corner of every page.
 Every mark gets a number and a comment. `Ctrl/⌘+Z` undoes the last mark, `Esc` leaves.
 The toolbar can be dragged by its grip (⋮⋮) on the left, or moved with the arrow keys while the grip has focus.
 
+## Open feedback on the page
+
+When marking starts, the feedback that is still open **on this page** is drawn where it belongs: a dashed outline with a
+numbered pin (amber when the agent says it is fixed and it waits for confirmation). A pin opens a card with the comment,
+status, who sent it and when. The eye button on the toolbar shows how many are open and hides or shows them (`E`).
+It refreshes every 15 seconds while marking, so new items appear and fixed ones disappear.
+
+- **Anonymous visitors** see what *their browser* sent: it is recognised by a random id kept in the browser, so it works
+  without any sign-in and after reloads.
+- **Signed-in team members** (below) see everything still open on the page, from everyone.
+
+Elements are found again by their selector, so the outline follows layout changes; if the element is gone, the
+position it had is used.
+
+## Signing in to Redlinez (optional)
+
+The person button on the toolbar signs in with a Redlinez account that is on the website's team (its owner, an admin,
+or a member added on the dashboard). Then:
+
+- their feedback carries their name, verified by the server (the page cannot fake it);
+- they see all open feedback on each page, and their history from every device.
+
+Anyone can still send feedback without signing in.
+
+It works when the app and the Redlinez server are on different domains: a sign-in returns a token that is kept in the
+site's `localStorage` and sent as `Authorization: Bearer`. No cookies are used, so third-party-cookie blocking and
+credentialed CORS do not apply. The token is valid for that one website only, and ends when the person signs out, is
+removed from the team, or is disabled.
+
 ## History: what happened to my feedback
 
 The clock button on the toolbar (or `Y`) opens **Your feedback**: everything this browser sent, newest first, in tabs like the desktop app's History:

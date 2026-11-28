@@ -25,7 +25,7 @@ const COOKIE = 'redlinez_token';
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, X-Redlinez-Key, Idempotency-Key, X-Redlinez-Reporter, X-Redlinez-User, X-Redlinez-Signature',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Redlinez-Key, Idempotency-Key, X-Redlinez-Reporter, X-Redlinez-User, X-Redlinez-Signature',
   'Access-Control-Max-Age': '86400',
 };
 
@@ -83,7 +83,7 @@ export function createApp(overrides = {}, env = process.env) {
     const user = session || store.getUserByApiKey(tok);
     // An admin account sees and manages everything, like the admin token, but still has its own profile.
     if (user?.role === 'admin') return { role: 'admin', user, session: session ? tok : undefined };
-    if (user) return { role: 'user', user, session: session ? tok : undefined, projectIds: store.listProjects({ ownerId: user.id }).map((p) => p.id) };
+    if (user) return { role: 'user', user, session: session ? tok : undefined, projectIds: store.listProjectsFor(user.id).map((p) => p.id) };
     const project = store.getProjectBySecret(tok);
     return project ? { role: 'project', project, projectIds: [project.id] } : null;
   }
@@ -161,6 +161,14 @@ export function createApp(overrides = {}, env = process.env) {
       if (used >= limit + grace) throw new HttpError(402, `This project reached its monthly limit of ${limit} feedback requests`);
       if (used >= limit) notice = 'monthly_limit_reached';
     }
+    // Signed in from the widget: the server, not the page, says who this is.
+    const signedIn = widgetUser(req, project);
+    if (signedIn) body.reporter = { ...(body.reporter || {}), id: `rlz:${signedIn.id}`, name: signedIn.name || signedIn.email, email: signedIn.email, signature: undefined, redlinezUser: true };
+    else if (body.reporter && typeof body.reporter === 'object') {
+      // Only the server may mark a reporter as a Redlinez account.
+      delete body.reporter.redlinezUser;
+      if (String(body.reporter.id || '').startsWith('rlz:')) delete body.reporter.id;
+    }
     let r;
     try {
       r = store.createRequest(project, body, { ip: storedIp(ip, project), userAgent: req.headers['user-agent'], mode, clientId: clientId || undefined, reporterToken: reporterTokenOf(req, body) });
@@ -173,6 +181,76 @@ export function createApp(overrides = {}, env = process.env) {
     ack(r, 201, { notice });
   }
 
+  // ---------- signing in from the widget ----------
+  // The widget runs on the app's own domain, the server may be on another. Cookies would be third-party
+  // (blocked by browsers, and they would need credentialed CORS), so a sign-in returns a token that the
+  // widget keeps in the page's storage and sends as "Authorization: Bearer". The token is valid for one
+  // website only, and only while the account still has access to it.
+  function widgetUser(req, project) {
+    const bearer = /^Bearer\s+(rlz_wt_\S+)$/i.exec(req.headers.authorization || '')?.[1];
+    return bearer ? store.getWidgetUser(bearer, project.id) : null;
+  }
+  const publicUser = (u, access) => ({ id: u.id, name: u.name || u.email.split('@')[0], email: u.email, access });
+  async function widgetAuth(req, res, url) {
+    const project = projectFor(req, url);
+    checkOrigin(req, project);
+    const p = url.pathname;
+    if (p === '/api/widget/login' && req.method === 'POST') {
+      rateLimit(`widget-login|${clientIp(req)}`);
+      const body = await readBody(req);
+      const user = store.checkPassword(body.email, body.password);
+      if (!user) throw new HttpError(401, 'Wrong email or password');
+      const access = store.accessTo(user, project.id);
+      if (!access) throw new HttpError(403, `${user.email} is not on the team of ${project.name}. Ask its owner to add you on the Redlinez dashboard.`);
+      return send(res, 200, { token: store.createWidgetSession(user.id, project.id), user: publicUser(user, access), website: project.name }, CORS);
+    }
+    if (p === '/api/widget/me' && req.method === 'GET') {
+      const user = widgetUser(req, project);
+      if (!user) throw new HttpError(401, 'Not signed in');
+      return send(res, 200, { user: publicUser(user, store.accessTo(user, project.id)), website: project.name }, CORS);
+    }
+    if (p === '/api/widget/logout' && req.method === 'POST') {
+      const bearer = /^Bearer\s+(rlz_wt_\S+)$/i.exec(req.headers.authorization || '')?.[1];
+      store.deleteSession(bearer);
+      return send(res, 200, { ok: true }, CORS);
+    }
+    throw new HttpError(404, 'Not found');
+  }
+
+  // ---------- open feedback on one page (shown on the page while marking) ----------
+  // Signed-in team members see everything still open on the page; anyone else sees only what their own browser sent.
+  const pathOf = (u) => { try { return new URL(u).pathname.replace(/\/+$/, '') || '/'; } catch { return null; } };
+  async function pageMarks(req, res, url) {
+    const project = projectFor(req, url);
+    checkOrigin(req, project);
+    rateLimit(`marks|${project.id}|${clientIp(req)}`);
+    const path = (url.searchParams.get('path') || '/').replace(/\/+$/, '') || '/';
+    const user = widgetUser(req, project);
+    const team = Boolean(user);
+    let rs;
+    if (team) rs = store.listRequests({ projectId: project.id, status: 'all', approved: true, limit: 500 });
+    else {
+      const reporterToken = reporterTokenOf(req);
+      if (!reporterToken) return send(res, 200, { team: false, marks: [] }, CORS);
+      rs = store.listForReporter(project.id, { reporterToken, limit: 200 });
+    }
+    const ACTIVE_MARKS = ['open', 'in_progress', 'partial', 'review'];
+    const marks = [];
+    for (const r of rs) {
+      if (pathOf(r.page?.url) !== path) continue;
+      for (const m of r.marks) {
+        if (!ACTIVE_MARKS.includes(m.status)) continue;
+        marks.push({
+          requestId: r.id, n: m.n, type: m.type, status: m.status, comment: m.comment, label: m.label, agentNote: m.agentNote,
+          selector: m.target?.selector, pageRect: m.target?.pageRect, component: m.target?.component, a11y: m.target?.context?.a11y,
+          viewport: r.page?.viewport, createdAt: r.createdAt, title: r.title,
+          by: team ? (r.reporter?.name || (r.reporter?.id ? 'signed-in user' : 'anonymous')) : 'you',
+        });
+      }
+    }
+    return send(res, 200, { team, path, marks }, CORS);
+  }
+
   // ---------- the reporter's own history (called by the SDK from the page) ----------
   // A browser proves which submissions are its own with the random reporter token it sent them with.
   // A signed-in person whose id is signed by the app's backend also sees theirs from other devices.
@@ -182,8 +260,9 @@ export function createApp(overrides = {}, env = process.env) {
   }
   function reporterOf(req, project) {
     const reporterToken = reporterTokenOf(req);
+    const signedIn = widgetUser(req, project);
     const uid = String(req.headers['x-redlinez-user'] || '');
-    const userId = uid && verifyUserSignature(project.secret, uid, req.headers['x-redlinez-signature']) ? uid : undefined;
+    const userId = signedIn ? `rlz:${signedIn.id}` : uid && verifyUserSignature(project.secret, uid, req.headers['x-redlinez-signature']) ? uid : undefined;
     if (!reporterToken && !userId) throw new HttpError(401, 'X-Redlinez-Reporter is required');
     return { reporterToken, userId };
   }
@@ -331,7 +410,8 @@ export function createApp(overrides = {}, env = process.env) {
       });
       const pick = (b) => Object.fromEntries(['name', 'mode', 'domains', 'inviteToken', 'monthlyLimit'].filter((k) => k in (b || {})).map((k) => [k, b[k]]));
       if (p === '/api/projects' && m === 'GET') {
-        return send(res, 200, { projects: store.listProjects(auth.role === 'user' ? { ownerId: auth.user.id } : {}).map(full) });
+        const list = auth.role === 'user' ? store.listProjectsFor(auth.user.id) : store.listProjects().map((x) => ({ ...x, access: 'admin' }));
+        return send(res, 200, { projects: list.map((x) => ({ ...full(x), access: x.access, ...(x.access === 'member' ? { secret: undefined, inviteToken: undefined } : {}) })) });
       }
       if (p === '/api/projects' && m === 'POST') {
         const body = await readBody(req);
@@ -346,11 +426,26 @@ export function createApp(overrides = {}, env = process.env) {
         }
         return send(res, 201, { project: full(store.createProject({ ...fields, ownerId })) });
       }
-      const pid = /^\/api\/projects\/([\w-]+)(\/rotate)?$/.exec(p);
+      const pid = /^\/api\/projects\/([\w-]+)(\/rotate|\/members(?:\/([\w-]+))?)?$/.exec(p);
       const pr = pid && store.getProject(pid[1]);
-      if (pid && !canManage(auth, pr)) throw new HttpError(404, 'No such website');
-      if (pid && !pid[2] && m === 'GET') return send(res, 200, { project: full(pr) });
-      if (pid && pid[2] && m === 'POST') return send(res, 200, { project: full(store.rotateProjectCredential(pr.id, (await readBody(req)).which)) });
+      const access = pr && (auth.role === 'admin' ? 'admin' : auth.projectIds.includes(pr.id) ? store.accessTo(auth.user, pr.id) : null);
+      if (pid && !access) throw new HttpError(404, 'No such website');
+      // Team members can look; owners and admins can change things.
+      if (pid && !pid[2] && m === 'GET') {
+        const out = { ...full(pr), access, members: store.listMembers(pr.id).map(({ id, email, name, addedAt }) => ({ id, email, name, addedAt })) };
+        if (access === 'member') { delete out.secret; delete out.inviteToken; }
+        return send(res, 200, { project: out });
+      }
+      if (pid && !canManage(auth, pr)) throw new HttpError(403, 'Only the owner of this website or an admin can change it');
+      if (pid && pid[2]?.startsWith('/members')) {
+        if (m === 'POST' && !pid[3]) {
+          const u = store.addMember(pr.id, (await readBody(req)).email);
+          return send(res, 201, { member: { id: u.id, email: u.email, name: u.name } });
+        }
+        if (m === 'DELETE' && pid[3]) { store.removeMember(pr.id, pid[3]); return send(res, 200, { removed: pid[3] }); }
+        throw new HttpError(405, 'Method not allowed');
+      }
+      if (pid && pid[2] === '/rotate' && m === 'POST') return send(res, 200, { project: full(store.rotateProjectCredential(pr.id, (await readBody(req)).which)) });
       if (pid && !pid[2] && m === 'PATCH') {
         const body = await readBody(req);
         const fields = pick(body);
@@ -408,7 +503,7 @@ export function createApp(overrides = {}, env = process.env) {
       const host = String(req.headers.host || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
       if (!['localhost', '127.0.0.1', '::1'].includes(host)) throw new HttpError(403, 'Bad Host header');
     }
-    const isPublic = p === '/api/config' || (p === '/api/requests' && (req.method === 'POST' || req.method === 'OPTIONS')) || p.startsWith('/api/my-requests');
+    const isPublic = p === '/api/config' || (p === '/api/requests' && (req.method === 'POST' || req.method === 'OPTIONS')) || p.startsWith('/api/my-requests') || p.startsWith('/api/widget/') || p === '/api/page-marks';
     if (req.method === 'OPTIONS') {
       if (isPublic) { res.writeHead(204, CORS); return res.end(); }
       throw new HttpError(403, 'Cross-origin requests are not allowed here');
@@ -417,6 +512,8 @@ export function createApp(overrides = {}, env = process.env) {
     if (p === '/api/config' && req.method === 'GET') return getConfig(req, res, url);
     if (p === '/api/requests' && req.method === 'POST') return ingest(req, res, url);
     if (p.startsWith('/api/my-requests')) return myRequests(req, res, url);
+    if (p.startsWith('/api/widget/')) return widgetAuth(req, res, url);
+    if (p === '/api/page-marks' && req.method === 'GET') return pageMarks(req, res, url);
 
     const page = /^\/(websites(\/[\w-]+)?|account|users)\/?$/.test(p) ? '/' : p;
     if (STATIC[page] && req.method === 'GET') {
@@ -470,7 +567,7 @@ export function createApp(overrides = {}, env = process.env) {
       const status = e instanceof HttpError ? e.status : 500;
       if (status === 500) console.error('[redlinez-server]', e);
       if (res.headersSent) return res.end();
-      const cors = req.url.startsWith('/api/config') || req.url.startsWith('/api/my-requests') || (req.url.startsWith('/api/requests') && req.method === 'POST') ? CORS : {};
+      const cors = /^\/api\/(config|my-requests|widget\/|page-marks)/.test(req.url) || (req.url.startsWith('/api/requests') && req.method === 'POST') ? CORS : {};
       send(res, status, { error: status === 500 ? 'Internal error' : e.message }, { ...cors, ...(e.extra?.headers || {}) });
     });
   });

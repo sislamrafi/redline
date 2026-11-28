@@ -164,6 +164,25 @@ An admin *account* has the same reach as the admin token. Disabling an account e
 
 Passwords are stored as scrypt hashes, API keys and sessions as SHA-256 hashes.
 
+## Website teams and signing in from the widget
+
+Besides its owner, a website can have **team members** (website page → Team → add by email; they need an account).
+Members see the website's feedback on the dashboard and through their own API key (MCP), and can sign in to the
+Redline button on the website itself. Only the owner and admins change settings, keys or the team.
+
+The widget signs in without cookies, so the app and the server can be on different domains:
+
+| Request | Purpose |
+| --- | --- |
+| `POST /api/widget/login` | `{ email, password }` with `X-Redlinez-Key`. Only for accounts on the website's team. Returns a token (`rlz_wt_…`) for that website |
+| `GET /api/widget/me` | Who the token belongs to |
+| `POST /api/widget/logout` | Ends the token |
+| `GET /api/page-marks?path=/pricing` | Feedback still open on one page: everything for a signed-in team member, only the browser's own for anyone else |
+
+The token goes in `Authorization: Bearer`. CORS allows any origin without credentials; each website's domain list
+decides which pages may use its key. Feedback sent with a token is credited to the account by the server
+(`verified`), and a page cannot claim an account identity on its own.
+
 ## History for the people who sent feedback
 
 The SDK's history panel uses these endpoints, authenticated by the browser's random reporter token

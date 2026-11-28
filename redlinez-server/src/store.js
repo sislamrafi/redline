@@ -229,6 +229,14 @@ export class Store {
     const userCols = this.db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
     if (!userCols.includes('role')) this.db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'member'");
     if (!userCols.includes('disabled')) this.db.exec('ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0');
+    // 0.5: website team members, and sign-ins made from the widget (a token for one website, kept by the page).
+    this.db.exec(`CREATE TABLE IF NOT EXISTS project_members (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      added_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, user_id))`);
+    const sessCols = this.db.prepare('PRAGMA table_info(sessions)').all().map((c) => c.name);
+    if (!sessCols.includes('project_id')) this.db.exec('ALTER TABLE sessions ADD COLUMN project_id TEXT');
     this.events = new EventEmitter();
     this.events.setMaxListeners(0);
   }
@@ -246,6 +254,36 @@ export class Store {
       monthlyLimit: row.monthly_limit, createdAt: row.created_at, ownerId: row.owner_id || null,
     };
   }
+  /** Websites an account can see: the ones it owns, and the ones it is a team member of. */
+  listProjectsFor(userId) {
+    return this.db.prepare(`SELECT p.*, CASE WHEN p.owner_id = ? THEN 'owner' ELSE 'member' END AS access FROM projects p
+      WHERE p.owner_id = ? OR p.id IN (SELECT project_id FROM project_members WHERE user_id = ?) ORDER BY p.created_at`)
+      .all(userId, userId, userId).map((r) => ({ ...this.#project(r), access: r.access }));
+  }
+  /** 'admin' | 'owner' | 'member' | null */
+  accessTo(user, projectId) {
+    if (!user) return null;
+    if (user.role === 'admin') return 'admin';
+    const p = this.getProject(projectId);
+    if (p?.ownerId === user.id) return 'owner';
+    return this.db.prepare('SELECT 1 FROM project_members WHERE project_id = ? AND user_id = ?').get(projectId, user.id) ? 'member' : null;
+  }
+  listMembers(projectId) {
+    return this.db.prepare('SELECT u.*, m.added_at FROM project_members m JOIN users u ON u.id = m.user_id WHERE m.project_id = ? ORDER BY m.added_at')
+      .all(projectId).map((r) => ({ ...this.#user(r), addedAt: r.added_at }));
+  }
+  addMember(projectId, email) {
+    const u = this.getUserByEmail(email);
+    if (!u) throw new HttpError(404, `No account ${normEmail(email)}. Create it first (Users page or redlinez-server user add).`);
+    if (this.getProject(projectId)?.ownerId === u.id) throw new HttpError(400, `${u.email} already owns this website`);
+    this.db.prepare('INSERT OR IGNORE INTO project_members (project_id, user_id, added_at) VALUES (?,?,?)').run(projectId, u.id, now());
+    return u;
+  }
+  removeMember(projectId, userId) {
+    this.db.prepare('DELETE FROM project_members WHERE project_id = ? AND user_id = ?').run(projectId, userId);
+    this.db.prepare('DELETE FROM sessions WHERE user_id = ? AND project_id = ?').run(userId, projectId); // their widget sign-ins for it end
+  }
+
   listProjects({ ownerId } = {}) {
     const rows = ownerId
       ? this.db.prepare('SELECT * FROM projects WHERE owner_id = ? ORDER BY created_at').all(ownerId)
@@ -343,6 +381,21 @@ export class Store {
     this.db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now());
     return t;
   }
+  /** A sign-in made from the widget on one website. The token lives in the page's storage, never in a cookie. */
+  createWidgetSession(userId, projectId, days = 30) {
+    const t = token('rlz_wt', 24);
+    this.db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, project_id) VALUES (?,?,?,?)')
+      .run(sha256(t), userId, new Date(Date.now() + days * 864e5).toISOString(), projectId);
+    return t;
+  }
+  getWidgetUser(t, projectId) {
+    if (!t || !String(t).startsWith('rlz_wt_')) return null;
+    const row = this.db.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.project_id = ? AND s.expires_at > ? AND u.disabled = 0')
+      .get(sha256(String(t)), projectId, now());
+    const user = this.#user(row);
+    return user && this.accessTo(user, projectId) ? user : null;
+  }
+
   getSessionUser(t) {
     if (!t || !String(t).startsWith('rlz_ss_')) return null;
     const row = this.db.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled = 0').get(sha256(String(t)), now());
@@ -545,7 +598,8 @@ export class Store {
     const reporterId = optStr(rep.id, 200);
     // A page can claim any user id. With a signature made by the app's backend
     // (HMAC-SHA256 of the user id with the project secret) the identity is verified.
-    const verified = Boolean(reporterId) && verifyUserSignature(project.secret, reporterId, rep.signature);
+    // A widget sign-in is checked by the HTTP layer (rep.redlinezUser); otherwise the app's backend signature decides.
+    const verified = Boolean(reporterId) && (rep.redlinezUser === true && reporterId.startsWith('rlz:') || verifyUserSignature(project.secret, reporterId, rep.signature));
     const data = {
       page: {
         route: optStr(page.route, 500), referrer: optStr(page.referrer, 1000),

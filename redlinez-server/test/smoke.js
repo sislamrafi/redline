@@ -454,4 +454,91 @@ await run('admin pages: roles, accounts, passwords, keys and websites', { REDLIN
   for (const pth of ['/websites', `/websites/${site.id}`, '/account', '/users']) assert.equal((await fetch(`${base}${pth}`)).status, 200, pth);
 });
 
+await run('widget sign-in, team members and open marks on a page (cross-origin, no cookies)', { REDLINEZ_ADMIN_TOKEN: 'admin-secret', REDLINEZ_RATE_PER_MINUTE: '0' }, async (app, base) => {
+  const owner = app.store.createUser({ email: 'owner@example.com', password: 'owner password' });
+  const mate = app.store.createUser({ email: 'mate@example.com', name: 'Mate', password: 'mate password' });
+  const stranger = app.store.createUser({ email: 'stranger@example.com', password: 'stranger password' });
+  const site = app.store.createProject({ name: 'Shop', ownerId: owner.user.id, domains: ['shop.example'] });
+  const ORIGIN = 'https://shop.example';
+  const req = (u, { method = 'GET', body, headers = {} } = {}) => fetch(`${base}${u}`, {
+    method, headers: { 'content-type': 'application/json', 'x-redlinez-key': site.key, origin: ORIGIN, ...headers }, body: body ? JSON.stringify(body) : undefined,
+  });
+
+  // the owner adds a team member on the dashboard
+  const ownerKey = owner.apiKey;
+  const add = await fetch(`${base}/api/projects/${site.id}/members`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${ownerKey}` }, body: JSON.stringify({ email: 'mate@example.com' }) });
+  assert.equal(add.status, 201);
+  assert.equal((await fetch(`${base}/api/projects/${site.id}/members`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${mate.apiKey}` }, body: '{"email":"stranger@example.com"}' })).status, 403, 'a member cannot manage the team');
+  const asMate = await fetch(`${base}/api/projects/${site.id}`, { headers: { authorization: `Bearer ${mate.apiKey}` } }).then(json);
+  assert.equal(asMate.body.project.access, 'member');
+  assert.equal(asMate.body.project.secret, undefined, 'members do not get the website secret');
+
+  // preflight from the app's domain: Authorization allowed, no credentials
+  const pre = await fetch(`${base}/api/widget/login`, { method: 'OPTIONS', headers: { origin: ORIGIN, 'access-control-request-method': 'POST', 'access-control-request-headers': 'authorization,content-type,x-redlinez-key' } });
+  assert.equal(pre.status, 204);
+  assert.match(pre.headers.get('access-control-allow-headers'), /Authorization/);
+  assert.equal(pre.headers.get('access-control-allow-credentials'), null);
+
+  // sign in from the widget
+  assert.equal((await req('/api/widget/login', { method: 'POST', body: { email: 'mate@example.com', password: 'wrong' } })).status, 401);
+  const notTeam = await req('/api/widget/login', { method: 'POST', body: { email: 'stranger@example.com', password: 'stranger password' } });
+  assert.equal(notTeam.status, 403, 'only the website\'s team can sign in');
+  assert.equal(notTeam.headers.get('access-control-allow-origin'), '*', 'errors carry CORS headers too, so the widget can read them');
+  assert.equal((await req('/api/widget/login', { method: 'POST', body: { email: 'mate@example.com', password: 'mate password' }, headers: { origin: 'https://evil.example' } })).status, 403, 'other domains cannot use the key');
+  const login = await req('/api/widget/login', { method: 'POST', body: { email: 'mate@example.com', password: 'mate password' } });
+  assert.equal(login.status, 200);
+  assert.equal(login.headers.get('set-cookie'), null, 'no cookie: a bearer token instead');
+  const { token, user } = await login.json();
+  assert.match(token, /^rlz_wt_/);
+  assert.equal(user.access, 'member');
+  const bearer = { authorization: `Bearer ${token}` };
+  assert.equal((await req('/api/widget/me', { headers: bearer }).then(json)).body.user.email, 'mate@example.com');
+  assert.equal((await fetch(`${base}/api/requests`, { headers: bearer })).status, 401, 'a widget token is not a dashboard sign-in');
+
+  // feedback: anonymous, signed in, and a page pretending to be a Redlinez user
+  const mk = (comment, url, extra = {}) => payload({ page: { url }, marks: [{ n: 1, comment, rect: { x: 1, y: 1, w: 2, h: 2 }, target: { selector: '#x', pageRect: { x: 10, y: 20, w: 30, h: 40 } } }], ...extra });
+  const tokA = 'visitor-A-0123456789abcd';
+  await req('/api/requests', { method: 'POST', body: mk('anon on pricing', `${ORIGIN}/pricing`), headers: { 'x-redlinez-reporter': tokA } });
+  await req('/api/requests', { method: 'POST', body: mk('other visitor on pricing', `${ORIGIN}/pricing/`), headers: { 'x-redlinez-reporter': 'visitor-B-0123456789abcd' } });
+  const signed = await req('/api/requests', { method: 'POST', body: mk('mate on pricing', `${ORIGIN}/pricing?x=1`), headers: { ...bearer, 'x-redlinez-reporter': 'visitor-C-0123456789abcd' } }).then(json);
+  await req('/api/requests', { method: 'POST', body: mk('home page', `${ORIGIN}/`), headers: { 'x-redlinez-reporter': tokA } });
+  const fake = await req('/api/requests', { method: 'POST', body: mk('fake', `${ORIGIN}/`, { reporter: { id: `rlz:${owner.user.id}`, name: 'Owner', redlinezUser: true } }) }).then(json);
+  const sr = app.store.getRequest(signed.body.id);
+  assert.equal(sr.reporter.name, 'Mate');
+  assert.equal(sr.reporter.verified, true);
+  const fr = app.store.getRequest(fake.body.id);
+  assert.equal(fr.reporter.verified, false, 'a page cannot claim to be a Redlinez account');
+  assert.notEqual(fr.reporter.id, `rlz:${owner.user.id}`);
+
+  // open marks on /pricing
+  const anonMarks = await req('/api/page-marks?path=/pricing', { headers: { 'x-redlinez-reporter': tokA } }).then(json);
+  assert.equal(anonMarks.body.team, false);
+  assert.deepEqual(anonMarks.body.marks.map((m) => m.comment), ['anon on pricing'], 'a visitor sees only their own');
+  assert.equal(anonMarks.body.marks[0].selector, '#x');
+  assert.deepEqual(anonMarks.body.marks[0].pageRect, { x: 10, y: 20, w: 30, h: 40 });
+  const teamMarks = await req('/api/page-marks?path=/pricing', { headers: bearer }).then(json);
+  assert.equal(teamMarks.body.team, true);
+  assert.deepEqual(teamMarks.body.marks.map((m) => m.comment).sort(), ['anon on pricing', 'mate on pricing', 'other visitor on pricing']);
+  assert.ok(teamMarks.body.marks.find((m) => m.comment === 'mate on pricing').by === 'Mate');
+  // fixed marks drop off; marks waiting for confirmation stay visible
+  const anonId = app.store.listRequests({ projectId: site.id }).find((r) => r.marks[0].comment === 'anon on pricing').id;
+  app.store.updateStatus(anonId, { marks: [{ n: 1, status: 'review' }] });
+  assert.equal((await req('/api/page-marks?path=/pricing', { headers: bearer }).then(json)).body.marks.find((m) => m.comment === 'anon on pricing').status, 'review');
+  app.store.updateStatus(anonId, { marks: [{ n: 1, status: 'done' }] });
+  assert.ok(!(await req('/api/page-marks?path=/pricing', { headers: bearer }).then(json)).body.marks.some((m) => m.comment === 'anon on pricing'));
+
+  // history of a signed-in person, across browsers
+  const hist = await req('/api/my-requests', { headers: { ...bearer, 'x-redlinez-reporter': 'a-brand-new-browser-123456' } }).then(json);
+  assert.deepEqual(hist.body.requests.map((r) => r.marks[0].comment), ['mate on pricing']);
+
+  // MCP with the member's API key sees the website; after removal, nothing (and the widget token ends)
+  const agent = await mcpClient(base, mate.apiKey);
+  assert.match(textOf(await agent.callTool({ name: 'list_websites', arguments: {} })), /Shop/);
+  await agent.close();
+  await fetch(`${base}/api/projects/${site.id}/members/${mate.user.id}`, { method: 'DELETE', headers: { authorization: `Bearer ${ownerKey}` } });
+  assert.equal((await req('/api/widget/me', { headers: bearer })).status, 401, 'removing a member ends their widget sign-in');
+  assert.equal((await fetch(`${base}/api/projects/${site.id}`, { headers: { authorization: `Bearer ${mate.apiKey}` } })).status, 404);
+  await req('/api/widget/logout', { method: 'POST', headers: bearer });
+});
+
 console.log('all good');
