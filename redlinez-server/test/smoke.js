@@ -450,6 +450,17 @@ await run('admin pages: roles, accounts, passwords, keys and websites', { REDLIN
   assert.equal((await call('/api/me/password', { method: 'POST', body: { current: 'nope', next: 'new boss password' }, cookie: bossCookie })).status, 400);
   assert.equal((await call('/api/me/password', { method: 'POST', body: { current: 'boss password', next: 'new boss password' }, cookie: bossCookie })).status, 200);
   assert.equal((await call('/api/me', { cookie: bossCookie })).status, 200, 'the session that changed it stays signed in');
+  // the page names its files with a version, so updates reach browsers through caching proxies
+  const page = await fetch(`${base}/websites`);
+  assert.equal(page.headers.get('cache-control'), 'no-store');
+  const html = await page.text();
+  const js = /src="(\/dashboard\.js\?v=[^"]+)"/.exec(html)?.[1];
+  assert.ok(js, 'dashboard.js is versioned');
+  assert.match(html, /href="\/dashboard\.css\?v=/);
+  const asset = await fetch(`${base}${js}`);
+  assert.equal(asset.status, 200);
+  assert.match(asset.headers.get('cache-control'), /immutable/);
+  assert.equal((await fetch(`${base}/dashboard.js`)).headers.get('cache-control'), 'no-cache');
   // pages are served
   for (const pth of ['/websites', `/websites/${site.id}`, '/account', '/users']) assert.equal((await fetch(`${base}${pth}`)).status, 200, pth);
 });

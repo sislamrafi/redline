@@ -87,6 +87,20 @@ export function createApp(overrides = {}, env = process.env) {
     const project = store.getProjectBySecret(tok);
     return project ? { role: 'project', project, projectIds: [project.id] } : null;
   }
+  // dashboard.html with ?v=<version> on its files: the version changes whenever a file changes.
+  let pageCache = null;
+  function versionedPage() {
+    const files = ['dashboard.js', 'dashboard.css', 'logo.svg', 'dashboard.html'];
+    const stamp = files.map((f) => { try { return fs.statSync(path.join(PUBLIC_DIR, f)).mtimeMs; } catch { return 0; } }).join('|');
+    if (pageCache?.stamp === stamp) return pageCache.html;
+    const v = (f) => `${VERSION}.${Math.round(fs.statSync(path.join(PUBLIC_DIR, f)).mtimeMs).toString(36)}`;
+    const html = fs.readFileSync(path.join(PUBLIC_DIR, 'dashboard.html'), 'utf8')
+      .replaceAll('"/dashboard.js"', `"/dashboard.js?v=${v('dashboard.js')}"`)
+      .replaceAll('"/dashboard.css"', `"/dashboard.css?v=${v('dashboard.css')}"`)
+      .replaceAll('"/logo.svg"', `"/logo.svg?v=${v('logo.svg')}"`);
+    pageCache = { stamp, html };
+    return html;
+  }
   const canSee = (auth, r) => Boolean(r) && (auth.role === 'admin' || auth.projectIds.includes(r.projectId));
   const canManage = (auth, p) => Boolean(p) && (auth.role === 'admin' || (auth.role === 'user' && p.ownerId === auth.user.id));
   const newPassword = () => crypto.randomBytes(12).toString('base64url');
@@ -535,10 +549,18 @@ export function createApp(overrides = {}, env = process.env) {
     const page = /^\/(websites(\/[\w-]+)?|account|users|signup)\/?$/.test(p) ? '/' : p;
     if (STATIC[page] && req.method === 'GET') {
       const [name, type] = STATIC[page];
-      res.writeHead(200, {
-        'Content-Type': type, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',
+      const headers = {
+        'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',
         'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'",
-      });
+      };
+      if (name === 'dashboard.html') {
+        // The page is never cached and names its files with a version, so an update is picked up at once
+        // even where a proxy (Cloudflare's browser cache TTL) makes browsers keep old copies of the files.
+        res.writeHead(200, { ...headers, 'Cache-Control': 'no-store' });
+        return res.end(versionedPage());
+      }
+      // A versioned file never changes: cache it for long. Without a version, always check for a new one.
+      res.writeHead(200, { ...headers, 'Cache-Control': url.searchParams.has('v') ? 'public, max-age=31536000, immutable' : 'no-cache' });
       return fs.createReadStream(path.join(PUBLIC_DIR, name)).pipe(res);
     }
     const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
