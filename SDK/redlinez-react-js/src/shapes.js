@@ -57,8 +57,14 @@ export function textBox(point, text, scale = 1) {
 }
 
 /** Where a mark's number badge sits. */
-export function badgePoint(mark) {
-  if ((mark.type === 'pen' || mark.type === 'arrow' || mark.type === 'text') && mark.points?.length) return mark.points[0];
+export function badgePoint(mark, gap = 18) {
+  // An arrow's badge sits just behind its tail, on the line, so it never covers the element the arrow starts from.
+  if (mark.type === 'arrow' && mark.points?.length >= 2) {
+    const a = mark.points[0], b = mark.points[1];
+    const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    return { x: a.x - ((b.x - a.x) / len) * gap, y: a.y - ((b.y - a.y) / len) * gap };
+  }
+  if ((mark.type === 'pen' || mark.type === 'text') && mark.points?.length) return mark.points[0];
   const r = mark.rect;
   return r ? { x: r.x, y: r.y } : { x: 0, y: 0 };
 }
@@ -152,6 +158,6 @@ export function drawMark(ctx, mark, scale = 1) {
   } else if (mark.rect) {
     ctx.strokeRect(mark.rect.x, mark.rect.y, mark.rect.w, mark.rect.h);
   }
-  badge(ctx, mark.type === 'text' && P.length ? { x: P[0].x, y: P[0].y } : badgePoint(mark), mark.n, scale);
+  badge(ctx, mark.type === 'text' && P.length ? { x: P[0].x, y: P[0].y } : badgePoint(mark, 18 * scale), mark.n, scale);
   ctx.restore();
 }

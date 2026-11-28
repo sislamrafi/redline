@@ -155,7 +155,7 @@ A small floating **Redline** button sits in the bottom corner of every page.
 | --- | --- | --- |
 | Select | `V` | Click an element, or drag a box over an area. While hovering, `↑` picks the parent element and `↓` goes back |
 | Draw | `P` | Freehand line, for circling or crossing out |
-| Arrow | `A` | Drag from where to where; the head points at the target |
+| Arrow | `A` | Drag from one element to another ("move this there", "make this like that"). The agent gets both ends described: the element at the tail and the one at the head |
 | Text | `T` | Click and type a label that appears on the page and in the screenshot |
 | Hide | `H` | Drag over anything private; it is blacked out in the screenshot before it leaves the browser |
 

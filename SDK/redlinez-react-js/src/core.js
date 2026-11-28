@@ -5,7 +5,7 @@
 
 import { describeElement } from './describe.js';
 import { installDiagnostics, readDiagnostics } from './diagnostics.js';
-import { ACCENT, bboxOf, simplify, pathLength, svgPath, markBounds } from './shapes.js';
+import { ACCENT, bboxOf, simplify, pathLength, svgPath, markBounds, badgePoint } from './shapes.js';
 import { createOutbox, openBackend, classifyResponse, newClientId } from './outbox.js';
 
 export const SDK_VERSION = '0.3.0';
@@ -667,7 +667,7 @@ export function mountRedlinez(options = {}) {
         const path = document.createElementNS(SVG_NS, 'path');
         path.setAttribute('d', svgPath(v));
         ink.append(path);
-        const p = v.points[0];
+        const p = badgePoint(v);
         const holder = el('div', { class: 'mark' }, badge);
         place(holder, { x: p.x, y: p.y, w: 0, h: 0 });
         boxes.push(holder);
@@ -735,10 +735,11 @@ export function mountRedlinez(options = {}) {
     Object.assign(pop.style, { left: `${left}px`, top: `${top}px` });
   }
 
+  const nameOf = (t) => (t ? t.context?.a11y || (t.component ? `<${t.component}>` : '') || t.tag : '?');
   function describeMark(m) {
     if (m.type === 'text') return 'Text on the page';
     if (m.type === 'pen') return 'Drawing';
-    if (m.type === 'arrow') return `Arrow → ${m.target.component ? `<${m.target.component}> ` : ''}${m.target.tag}`;
+    if (m.type === 'arrow') return `Arrow: ${nameOf(m.from)} → ${nameOf(m.target)}`;
     if (m.type === 'box') return 'Drawn box';
     return [m.target.component && `<${m.target.component}>`, m.target.tag, m.target.text && `“${m.target.text.slice(0, 40)}”`].filter(Boolean).join(' · ');
   }
@@ -798,8 +799,9 @@ export function mountRedlinez(options = {}) {
   }
 
   /** type: element | box | pen | arrow | text. rect/points in viewport coordinates. */
-  function addMark(type, { rect, points, target }) {
+  function addMark(type, { rect, points, target, from }) {
     const m = { n: state.marks.length + 1, type, comment: '', el: type === 'element' ? target : null, target: describeElement(target) };
+    if (from) m.from = describeElement(from);
     if (rect) m.rect = { ...toPage(rect), w: rect.w, h: rect.h };
     if (points) m.points = points.map(toPage);
     state.marks.push(m);
@@ -887,7 +889,8 @@ export function mountRedlinez(options = {}) {
       addMark('pen', { points, target: elementAround({ x: b.x, y: b.y, w: Math.max(1, b.w), h: Math.max(1, b.h) }) });
     } else if (state.tool === 'arrow') {
       if (Math.hypot(end.x - d.x, end.y - d.y) < 16) return;
-      addMark('arrow', { points: [{ x: d.x, y: d.y }, end], target: pageElementAt(end.x, end.y) });
+      // Both ends matter: an arrow usually means "this (tail) → there (head)".
+      addMark('arrow', { points: [{ x: d.x, y: d.y }, end], target: pageElementAt(end.x, end.y), from: pageElementAt(d.x, d.y) });
     } else if (state.tool === 'text') {
       addMark('text', { points: [{ x: d.x, y: d.y }], target: pageElementAt(d.x, d.y) });
     } else if (state.tool === 'hide') {
@@ -987,6 +990,7 @@ export function mountRedlinez(options = {}) {
           rect: { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.w), h: Math.round(b.h) },
           points: o.points?.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) })),
           target: { ...m.target, pageRect: m.rect || markBounds(m) },
+          from: m.from,
         };
       }),
       images: shot ? { size: shot.size, screenshot: shot.screenshot, annotated: shot.annotated, crops: shot.crops } : undefined,

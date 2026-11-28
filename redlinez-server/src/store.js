@@ -166,6 +166,18 @@ function contextOf(c) {
 
 export const CLIENT_ID = /^[\w-]{8,100}$/;
 
+// The description of one element, as sent by the SDK. Only known fields, clipped.
+function targetOf(t) {
+  return {
+    tag: optStr(t.tag, 40), id: optStr(t.id, 200), classes: strList(t.classes, 12, 80),
+    attrs: t.attrs && typeof t.attrs === 'object'
+      ? Object.fromEntries(Object.entries(t.attrs).slice(0, 12).map(([k, v]) => [str(k, 40), str(v, 300)]))
+      : undefined,
+    html: optStr(t.html, 600), componentStack: strList(t.componentStack, 10, 80),
+    source: optStr(t.source, 500), pageRect: rectOf(t.pageRect), context: contextOf(t.context),
+  };
+}
+
 function newId(date = new Date()) {
   const pad = (n) => String(n).padStart(2, '0');
   const stamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
@@ -370,6 +382,7 @@ export class Store {
       return {
         n: m.n, type: m.type, status: m.status, comment: m.comment,
         target: { ...(d.target || {}), selector: m.selector || undefined, component: m.component || undefined, text: m.text || undefined },
+        from: d.from || undefined,
         rect: parse(m.rect, undefined), points: d.shape?.points, label: d.shape?.text, crop: m.crop_path || undefined,
         agentNote: m.agent_note || undefined, userFeedback: m.user_feedback || undefined, log: d.log || [],
       };
@@ -447,17 +460,12 @@ export class Store {
       inMarks.forEach((m, i) => {
         const n = i + 1;
         const t = m?.target && typeof m.target === 'object' ? m.target : {};
-        const target = {
-          tag: optStr(t.tag, 40), id: optStr(t.id, 200), classes: strList(t.classes, 12, 80),
-          attrs: t.attrs && typeof t.attrs === 'object'
-            ? Object.fromEntries(Object.entries(t.attrs).slice(0, 12).map(([k, v]) => [str(k, 40), str(v, 300)]))
-            : undefined,
-          html: optStr(t.html, 600), componentStack: strList(t.componentStack, 10, 80),
-          source: optStr(t.source, 500), pageRect: rectOf(t.pageRect), context: contextOf(t.context),
-        };
+        const target = targetOf(t);
         const type = MARK_TYPES.includes(m?.type) ? m.type : 'element';
+        // An arrow has two ends: the element it starts on ("from") and the one it points at (the target).
+        const from = type === 'arrow' && m?.from && typeof m.from === 'object' ? { ...targetOf(m.from), selector: optStr(m.from.selector, 1000), component: optStr(m.from.component, 120), text: optStr(m.from.text, 500) } : undefined;
         marks.push({
-          n, type, status: 'open', comment: str(m?.comment, 4000).trim(),
+          n, type, status: 'open', comment: str(m?.comment, 4000).trim(), from,
           shape: { points: type === 'pen' || type === 'arrow' || type === 'text' ? pointsOf(m?.points) : undefined, text: type === 'text' ? optStr(m?.text, 300) : undefined },
           selector: optStr(t.selector, 1000), component: optStr(t.component, 120), text: optStr(t.text, 500),
           rect: rectOf(m?.rect), crop: this.#saveImage(id, `crops/mark-${n}`, crops[m?.n ?? n] ?? crops[n]), target,
@@ -512,7 +520,7 @@ export class Store {
       const ins = this.db.prepare('INSERT INTO marks (request_id, n, type, status, comment, selector, component, text, rect, crop_path, data) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
       for (const m of marks) {
         ins.run(id, m.n, m.type, m.status, m.comment, m.selector ?? null, m.component ?? null, m.text ?? null,
-          m.rect ? JSON.stringify(m.rect) : null, m.crop, JSON.stringify({ target: m.target, shape: m.shape, log: [] }));
+          m.rect ? JSON.stringify(m.rect) : null, m.crop, JSON.stringify({ target: m.target, from: m.from, shape: m.shape, log: [] }));
       }
       this.db.exec('COMMIT');
     } catch (e) {
@@ -625,7 +633,7 @@ const SHAPE_HELP = {
   element: 'selected element (outlined)',
   box: 'box dragged over a region',
   pen: 'freehand drawing over or around the region',
-  arrow: 'arrow; its head points at the target',
+  arrow: 'arrow drawn from one element to another',
   text: 'text label the person wrote on the page',
 };
 
@@ -635,35 +643,60 @@ const fence = (t) => {
   return `<user_feedback>\n${body}\n</user_feedback>`;
 };
 
+// Where one element is: in the code first (most specific), then on the page.
+function elementLines(t, detail, indent = '') {
+  const c = t.context || {};
+  const out = [];
+  const add = (x) => out.push(`${indent}- ${x}`);
+  if (t.component) add(`Component: <${t.component}>${t.componentStack?.length > 1 ? ` inside ${t.componentStack.slice(1, detail === 'full' ? 6 : 3).map((x) => `<${x}>`).join(' ‹ ')}` : ''}`);
+  if (t.source) add(`Source: ${t.source}`);
+  if (c.a11y) add(`Element: ${c.a11y}${t.html ? ` · \`${t.html}\`` : ''}`);
+  else if (t.html) add(`Element: \`${t.html}\``);
+  if (t.text && (!c.a11y || !c.a11y.includes(t.text.slice(0, 40)))) add(`Visible text: "${t.text}"`);
+  if (t.selector) add(`Selector: \`${t.selector}\``);
+  if (detail !== 'compact') {
+    const region = [c.landmarks?.length && `in ${c.landmarks.join(' › ')}`, c.heading && `under ${c.heading}`].filter(Boolean).join(', ');
+    if (region) add(`On the page: ${region}`);
+    if (t.classes?.length) add(`Classes: ${t.classes.join(' ')}`);
+    if (c.position) add(`Position: ${c.position}`);
+    if (c.href) add(`Link: ${c.href}`);
+    if (c.size) add(`Size: ${c.size.w}×${c.size.h} CSS px${c.inViewport === false ? ' (was off-screen)' : ''}`);
+  }
+  if (detail === 'full') {
+    if (c.path) add(`DOM path: ${c.path}`);
+    if (c.parentText) add(`Text around it: "${c.parentText}"`);
+    if (c.styles && Object.keys(c.styles).length) add(`Styles: ${Object.entries(c.styles).map(([k, v]) => `${k}: ${v}`).join('; ')}`);
+  }
+  return out;
+}
+
+const shortName = (t) => {
+  const c = t?.context || {};
+  return c.a11y || (t?.component ? `<${t.component}>` : '') || (t?.text ? `"${t.text.slice(0, 50)}"` : '') || t?.tag || 'an element';
+};
+
 function markLines(m, detail) {
   const t = m.target || {};
-  const c = t.context || {};
   const L = [];
   L.push(`### #${m.n} · ${SHAPE_HELP[m.type] || m.type} · ${STATUS_LABEL[m.status] || m.status}`);
   if (m.type === 'text') L.push('Text on the page:', fence(m.label || '(empty)'));
   L.push(m.comment ? fence(m.comment) : m.type === 'text' ? '' : '(no comment: infer from the drawing and the overall note)');
-  // Where to look in the code, most specific first.
   const where = [];
-  if (t.component) where.push(`- Component: <${t.component}>${t.componentStack?.length > 1 ? ` inside ${t.componentStack.slice(1, detail === 'full' ? 6 : 3).map((x) => `<${x}>`).join(' ‹ ')}` : ''}`);
-  if (t.source) where.push(`- Source: ${t.source}`);
-  if (c.a11y) where.push(`- Element: ${c.a11y}${t.html ? ` · \`${t.html}\`` : ''}`);
-  else if (t.html) where.push(`- Element: \`${t.html}\``);
-  if (t.text && (!c.a11y || !c.a11y.includes(t.text.slice(0, 40)))) where.push(`- Visible text: "${t.text}"`);
-  if (t.selector) where.push(`- Selector: \`${t.selector}\``);
-  if (detail !== 'compact') {
-    const region = [c.landmarks?.length && `in ${c.landmarks.join(' › ')}`, c.heading && `under ${c.heading}`].filter(Boolean).join(', ');
-    if (region) where.push(`- On the page: ${region}`);
-    if (t.classes?.length) where.push(`- Classes: ${t.classes.join(' ')}`);
-    if (c.position) where.push(`- Position: ${c.position}`);
-    if (c.href) where.push(`- Link: ${c.href}`);
-    if (c.size) where.push(`- Size: ${c.size.w}×${c.size.h} CSS px${c.inViewport === false ? ' (was off-screen)' : ''}`);
+  if (m.type === 'arrow') {
+    const P = m.points || [];
+    const a = P[0], b = P[P.length - 1];
+    // An arrow drawn from one place to another usually means "move this there", "this belongs with that",
+    // or "this is what I mean": read the comment to tell which.
+    where.push(`- Arrow: ${shortName(m.from)} → ${shortName(t)}. An arrow usually means "move this there" or "make this like that"; the comment says which.`);
+    where.push(`- From (the tail${a ? `, at ${fmtPt(a)} in the screenshot` : ''}):`);
+    if (m.from) where.push(...elementLines(m.from, detail, '  '));
+    else where.push('  - (not recorded)');
+    where.push(`- To (the head${b ? `, at ${fmtPt(b)} in the screenshot` : ''}):`);
+    where.push(...elementLines(t, detail, '  '));
+  } else {
+    where.push(...elementLines(t, detail));
   }
-  if (detail === 'full') {
-    if (c.path) where.push(`- DOM path: ${c.path}`);
-    if (c.parentText) where.push(`- Text around it: "${c.parentText}"`);
-    if (c.styles && Object.keys(c.styles).length) where.push(`- Styles: ${Object.entries(c.styles).map(([k, v]) => `${k}: ${v}`).join('; ')}`);
-  }
-  if (m.rect) where.push(`- In the screenshot (px): ${fmtRect(m.rect)}${m.type === 'arrow' && m.points?.length >= 2 ? `, arrow from ${fmtPt(m.points[0])} to ${fmtPt(m.points[m.points.length - 1])}` : ''}`);
+  if (m.rect) where.push(`- In the screenshot (px): ${fmtRect(m.rect)}`);
   if (m.agentNote) where.push(`- Agent note: ${m.agentNote}`);
   if (m.userFeedback) where.push('- Feedback after review:', fence(m.userFeedback));
   return [...L.filter((x) => x !== ''), ...where, ''];

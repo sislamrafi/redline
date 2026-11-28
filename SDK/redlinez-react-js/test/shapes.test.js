@@ -43,7 +43,10 @@ test('svgPath draws lines and an arrow head', () => {
 });
 
 test('badges sit at the start of a drawing and the corner of a box', () => {
-  assert.deepEqual(badgePoint({ type: 'arrow', points: [{ x: 3, y: 4 }, { x: 9, y: 9 }] }), { x: 3, y: 4 });
+  assert.deepEqual(badgePoint({ type: 'pen', points: [{ x: 3, y: 4 }, { x: 9, y: 9 }] }), { x: 3, y: 4 });
+  // an arrow's badge sits behind its tail, away from the element it starts on
+  const b = badgePoint({ type: 'arrow', points: [{ x: 100, y: 100 }, { x: 200, y: 100 }] }, 18);
+  assert.deepEqual(b, { x: 82, y: 100 });
   assert.deepEqual(badgePoint({ type: 'box', rect: { x: 7, y: 8, w: 1, h: 1 } }), { x: 7, y: 8 });
 });
 

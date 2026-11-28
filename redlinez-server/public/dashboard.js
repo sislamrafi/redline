@@ -166,6 +166,8 @@ function renderMark(r, m) {
       h('div', { class: 'card-meta' }, chip(m.status), h('span', {}, TYPE_LABEL[m.type] || m.type)),
       h('dl', { class: 'facts' },
         t.component && [h('dt', {}, 'Component'), h('dd', { class: 'mono' }, t.componentStack?.length > 1 ? t.componentStack.join(' ‹ ') : t.component)],
+        m.type === 'arrow' && m.from && [h('dt', {}, 'From'), h('dd', { class: 'mono' }, [m.from.context?.a11y || m.from.tag, m.from.component && `<${m.from.component}>`].filter(Boolean).join(' · '))],
+        m.type === 'arrow' && [h('dt', {}, 'To'), h('dd', {}, 'the element below')],
         t.context?.a11y && [h('dt', {}, 'Element'), h('dd', { class: 'mono' }, t.context.a11y)],
         (t.context?.landmarks?.length || t.context?.heading) && [h('dt', {}, 'On page'), h('dd', {}, [t.context.landmarks?.length && `in ${t.context.landmarks.join(' › ')}`, t.context.heading && `under ${t.context.heading}`].filter(Boolean).join(', '))],
         t.selector && [h('dt', {}, 'Selector'), h('dd', { class: 'mono' }, t.selector)],
