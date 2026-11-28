@@ -87,7 +87,7 @@ The app includes the MCP server: open **Connect an agent** from the menu-bar / t
 
 ## Web SDK and server
 
-Feedback from inside your own web app. `redlinez-react-js` adds an in-page overlay: click the floating button or press
+Feedback from inside your own web app. `redlinez-react-js` adds an in-page overlay: click the floating button (drag it anywhere if it is in the way) or press
 **Alt+Shift+F**, click elements or drag boxes, write a comment on each mark and send. `redlinez-server` receives the marks,
 shows them in a live dashboard and serves them to your agent over MCP.
 
@@ -142,7 +142,7 @@ In Next.js the SDK reads these values:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `NEXT_PUBLIC_REDLINEZ_MODE` | `dev` when `NODE_ENV=development`, otherwise `off` | `off`, `dev`, `team` or `public` (see [Modes](#modes)) |
+| `NEXT_PUBLIC_REDLINEZ_MODE` | `dev` when `NODE_ENV=development`, otherwise `off` | `off`, `dev`, `team` or `public` (see [Modes](#modes)). In a production build (`NODE_ENV=production`) `dev` is ignored, so the button only shows there with `team` or `public` |
 | `NEXT_PUBLIC_REDLINEZ_SERVER_URL` | `http://localhost:4480` in dev | URL of your `redlinez-server` |
 | `NEXT_PUBLIC_REDLINEZ_PROJECT_KEY` | none | Project key |
 

@@ -33,6 +33,9 @@ export function resolveRedlinezConfig(props = {}) {
   const env = readEnv();
   let mode = props.mode || env.mode || (env.nodeEnv === 'development' ? 'dev' : 'off');
   if (!MODES.includes(mode)) mode = 'off';
+  // A production build never shows the local dev overlay. Only an explicit `team` or `public`
+  // mode (feedback from a deployed site, sent to a real server) turns it on there.
+  if (env.nodeEnv === 'production' && mode === 'dev') mode = 'off';
   const build = { ...(env.commit ? { commit: env.commit } : {}), ...(env.branch ? { branch: env.branch } : {}), env: env.nodeEnv, ...(props.build || {}) };
   return { ...props, mode, serverUrl: props.serverUrl || env.serverUrl, projectKey: props.projectKey || env.projectKey, build };
 }

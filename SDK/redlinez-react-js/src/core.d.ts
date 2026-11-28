@@ -7,7 +7,7 @@ export interface RedlinezUser {
 }
 
 export interface RedlinezOptions {
-  /** off | dev | team | public. Default: `dev` when NODE_ENV is development, otherwise `off`. */
+  /** off | dev | team | public. Default: `dev` when NODE_ENV is development, otherwise `off`. In production builds `dev` is treated as `off`. */
   mode?: RedlinezMode;
   /** Where marks are sent. Default: http://localhost:4480 in dev mode. */
   serverUrl?: string;
@@ -23,7 +23,7 @@ export interface RedlinezOptions {
   invite?: string;
   /** Keyboard shortcut that starts marking. Default `alt+shift+f`. Pass `''` to turn it off. */
   hotkey?: string;
-  /** Corner for the button. Default `right`. */
+  /** Corner the button starts in. Default `right`. People can drag it anywhere; the spot is remembered per browser. */
   position?: 'right' | 'left';
   /** Text on the button. Default `Feedback`. */
   label?: string;

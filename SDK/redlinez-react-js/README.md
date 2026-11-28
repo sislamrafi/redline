@@ -68,6 +68,10 @@ Open `http://localhost:4480` to see it.
 
 Props win over environment variables. With neither, feedback is on in development and off everywhere else.
 
+**Production is safe by default.** When `NODE_ENV` is `production` (set automatically by `next build`, `vite build` and
+`react-scripts build`), the button never shows in `dev` mode, even if `NEXT_PUBLIC_REDLINEZ_MODE=dev` is left in an
+env file. To collect feedback on a deployed site, set the mode to `team` or `public` on purpose.
+
 | Prop | Env (Next.js) | Default | Meaning |
 | --- | --- | --- | --- |
 | `mode` | `NEXT_PUBLIC_REDLINEZ_MODE` | `dev` in development, else `off` | `off`, `dev`, `team` or `public` |
@@ -77,7 +81,7 @@ Props win over environment variables. With neither, feedback is on in developmen
 | `userSignature` | | none | Proves the user id is real, see below |
 | `enabled` | | | `false` hides it; `true` shows it in team mode without an invite |
 | `hotkey` | | `alt+shift+f` | Shortcut that starts marking; `''` turns it off |
-| `position` | | `right` | Corner of the button: `right` or `left` |
+| `position` | | `right` | Corner the button starts in: `right` or `left` (people can drag it anywhere) |
 | `label` | | `Feedback` | Text on the button |
 | `maskInputs` | | `true` | Replace typed text with dots in screenshots |
 | `screenshot` | | `true` | Capture a screenshot with each submission |
@@ -141,6 +145,14 @@ const userSignature = createHmac('sha256', process.env.REDLINEZ_PROJECT_SECRET).
 - Add `data-redlinez-mask` to any element to blur it in screenshots and keep its text out of the mark.
 - Text typed into form fields is never sent as the element's text.
 - Screenshots are rendered from the page's DOM in the browser. No screen-capture permission is asked for.
+
+## The Feedback button
+
+A small floating **Feedback** button sits in the bottom corner of every page.
+
+- **Click** it to start marking: click elements or drag boxes, comment on each, then **Send**. `Esc` or **Cancel** leaves.
+- **Drag** it anywhere if it covers something. Each browser remembers the spot (in `localStorage`), and it stays on screen when the window is resized.
+- **Keyboard:** `Alt+Shift+F` does the same as a click. Change it with `hotkey`, or turn it off with `hotkey=""`.
 
 ## Open it from your own button
 

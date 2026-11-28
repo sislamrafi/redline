@@ -5,7 +5,7 @@
 import { describeElement, isMasked } from './describe.js';
 import { installDiagnostics, readDiagnostics } from './diagnostics.js';
 
-export const SDK_VERSION = '0.1.0';
+export const SDK_VERSION = '0.1.1';
 export const LOCAL_SERVER = 'http://localhost:4480';
 export const CLOUD_SERVER = 'https://api.redlinez.dev';
 const HOST_TAG = 'redlinez-root';
@@ -18,9 +18,9 @@ const CSS_TEXT = `
 .rz { font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color: #1f211d; }
 button { font: inherit; cursor: pointer; }
 button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid #f0452b; outline-offset: 2px; }
-.launch { position: fixed; bottom: 18px; z-index: 2147483646; display: flex; align-items: center; gap: 7px; padding: 9px 14px 9px 11px;
+.launch { position: fixed; left: 0; top: 0; z-index: 2147483646; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; display: flex; align-items: center; gap: 7px; padding: 9px 14px 9px 11px;
   border: 0; border-radius: 999px; background: #1f211d; color: #fff; font-weight: 600; box-shadow: 0 4px 18px rgb(0 0 0 / .28); }
-.launch.right { right: 18px; } .launch.left { left: 18px; }
+.launch.dragging { cursor: grabbing; box-shadow: 0 8px 28px rgb(0 0 0 / .38); }
 .launch:hover { background: #000; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: #f0452b; }
 .layer { position: fixed; inset: 0; z-index: 2147483645; cursor: crosshair; touch-action: none; }
@@ -147,8 +147,10 @@ export function mountRedlinez(options = {}) {
   const state = { active: false, sending: false, marks: [], editing: null, down: null, hoverEl: null, raf: 0, toastTimer: 0 };
 
   // ---------- pieces ----------
-  const launch = el('button', { class: `launch ${opt.position === 'left' ? 'left' : 'right'}`, type: 'button', title: `Mark what should change (${opt.hotkey})`, onclick: () => open() },
-    el('span', { class: 'dot' }), el('span', { text: opt.label }));
+  const launch = el('button', {
+    class: 'launch', type: 'button', 'aria-label': `${opt.label}: mark what should change`,
+    title: `Click to mark what should change${opt.hotkey ? ` (${opt.hotkey})` : ''}. Drag to move.`,
+  }, el('span', { class: 'dot' }), el('span', { text: opt.label }));
   const hoverBox = el('div', { class: 'hover', hidden: true });
   const hoverTag = el('div', { class: 'tag', hidden: true });
   const dragBox = el('div', { class: 'drag', hidden: true });
@@ -169,6 +171,60 @@ export function mountRedlinez(options = {}) {
   const show = (node, on) => { node.hidden = !on; };
   const place = (node, r) => Object.assign(node.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
   const rectOf = (node) => { const b = node.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; };
+
+  // ---------- the floating button: click to start marking, drag to move ----------
+  // Its place is kept per site as a share of the window, so it lands in the same spot after a resize.
+  const BUTTON_KEY = 'redlinez_button_pos';
+  const EDGE = 12;
+  const btn = { x: 0, y: 0, press: null, moved: false };
+  function placeButton(x, y) {
+    const w = launch.offsetWidth || 120, h = launch.offsetHeight || 40;
+    btn.x = Math.min(Math.max(EDGE, x), Math.max(EDGE, window.innerWidth - w - EDGE));
+    btn.y = Math.min(Math.max(EDGE, y), Math.max(EDGE, window.innerHeight - h - EDGE));
+    launch.style.transform = `translate(${Math.round(btn.x)}px, ${Math.round(btn.y)}px)`;
+  }
+  function homeButton() {
+    const w = launch.offsetWidth || 120, h = launch.offsetHeight || 40;
+    let saved = null;
+    try { saved = JSON.parse(storage.get(BUTTON_KEY) || 'null'); } catch { /* ignore */ }
+    if (saved && Number.isFinite(saved.fx) && Number.isFinite(saved.fy)) {
+      placeButton(saved.fx * (window.innerWidth - w), saved.fy * (window.innerHeight - h));
+    } else {
+      placeButton(opt.position === 'left' ? 18 : window.innerWidth - w - 18, window.innerHeight - h - 18);
+    }
+  }
+  launch.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    btn.press = { id: e.pointerId, dx: e.clientX - btn.x, dy: e.clientY - btn.y, sx: e.clientX, sy: e.clientY };
+    btn.moved = false;
+    launch.setPointerCapture?.(e.pointerId);
+  });
+  launch.addEventListener('pointermove', (e) => {
+    const p = btn.press;
+    if (!p || p.id !== e.pointerId) return;
+    if (!btn.moved && Math.hypot(e.clientX - p.sx, e.clientY - p.sy) < 5) return;
+    btn.moved = true;
+    launch.classList.add('dragging');
+    placeButton(e.clientX - p.dx, e.clientY - p.dy);
+  });
+  const endPress = (e) => {
+    if (!btn.press || btn.press.id !== e.pointerId) return;
+    btn.press = null;
+    launch.classList.remove('dragging');
+    if (btn.moved) {
+      const w = launch.offsetWidth, h = launch.offsetHeight;
+      storage.set(BUTTON_KEY, JSON.stringify({
+        fx: btn.x / Math.max(1, window.innerWidth - w), fy: btn.y / Math.max(1, window.innerHeight - h),
+      }));
+    }
+  };
+  launch.addEventListener('pointerup', endPress);
+  launch.addEventListener('pointercancel', endPress);
+  // A click after a drag is the end of the drag, not a request to start marking.
+  launch.addEventListener('click', () => {
+    if (btn.moved) { btn.moved = false; return; }
+    open();
+  });
 
   function say(text, isError) {
     toast.textContent = text;
@@ -208,6 +264,7 @@ export function mountRedlinez(options = {}) {
   function reposition() {
     cancelAnimationFrame(state.raf);
     state.raf = requestAnimationFrame(() => {
+      if (!launch.hidden && !btn.press) homeButton();
       for (const m of state.marks) if (m.box) place(m.box, viewRect(m));
       if (state.editing) placePop(state.editing);
     });
@@ -337,6 +394,7 @@ export function mountRedlinez(options = {}) {
     noteInput.value = '';
     for (const node of [layer, bar, pop, hoverBox, hoverTag, dragBox]) show(node, false);
     show(launch, true);
+    homeButton();
     refresh();
   }
 
@@ -421,6 +479,9 @@ export function mountRedlinez(options = {}) {
   window.addEventListener('scroll', reposition, true);
   window.addEventListener('resize', reposition);
   document.body.append(host);
+  homeButton();
+  // Fonts can change the button's size after the first layout.
+  requestAnimationFrame(homeButton);
 
   const api = {
     open, close: () => close(true),
