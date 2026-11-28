@@ -6,6 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { loadConfig, assertSafe } from './config.js';
 import { Store, HttpError, MODES, MIME_BY_EXT, CLIENT_ID, originAllowed, scanRequest } from './store.js';
@@ -23,7 +24,17 @@ const STATIC = {
   '/dashboard.js': ['dashboard.js', 'text/javascript; charset=utf-8'],
   '/dashboard.css': ['dashboard.css', 'text/css; charset=utf-8'],
   '/logo.svg': ['logo.svg', 'image/svg+xml'],
+  '/export-pdf.js': ['export-pdf.js', 'text/javascript; charset=utf-8'],
 };
+// jsPDF (MIT) for the dashboard's PDF export, served from this server so nothing loads from a CDN.
+const requireHere = createRequire(import.meta.url);
+const JSPDF = (() => {
+  try {
+    const file = requireHere.resolve('jspdf/dist/jspdf.umd.min.js');
+    const { version } = JSON.parse(fs.readFileSync(path.join(path.dirname(file), '..', 'package.json'), 'utf8'));
+    return { file, version };
+  } catch { return null; }
+})();
 const COOKIE = 'redlinez_token';
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -93,14 +104,16 @@ export function createApp(overrides = {}, env = process.env) {
   // dashboard.html with ?v=<version> on its files: the version changes whenever a file changes.
   let pageCache = null;
   function versionedPage() {
-    const files = ['dashboard.js', 'dashboard.css', 'logo.svg', 'dashboard.html'];
+    const files = ['dashboard.js', 'dashboard.css', 'logo.svg', 'dashboard.html', 'export-pdf.js'];
     const stamp = files.map((f) => { try { return fs.statSync(path.join(PUBLIC_DIR, f)).mtimeMs; } catch { return 0; } }).join('|');
     if (pageCache?.stamp === stamp) return pageCache.html;
     const v = (f) => `${VERSION}.${Math.round(fs.statSync(path.join(PUBLIC_DIR, f)).mtimeMs).toString(36)}`;
     const html = fs.readFileSync(path.join(PUBLIC_DIR, 'dashboard.html'), 'utf8')
       .replaceAll('"/dashboard.js"', `"/dashboard.js?v=${v('dashboard.js')}"`)
       .replaceAll('"/dashboard.css"', `"/dashboard.css?v=${v('dashboard.css')}"`)
-      .replaceAll('"/logo.svg"', `"/logo.svg?v=${v('logo.svg')}"`);
+      .replaceAll('"/logo.svg"', `"/logo.svg?v=${v('logo.svg')}"`)
+      .replaceAll('"/export-pdf.js"', `"/export-pdf.js?v=${v('export-pdf.js')}"`)
+      .replaceAll('"/vendor/jspdf.js"', `"/vendor/jspdf.js?v=${JSPDF?.version || 0}"`);
     pageCache = { stamp, html };
     return html;
   }
@@ -413,6 +426,7 @@ export function createApp(overrides = {}, env = process.env) {
         projectId: url.searchParams.get('project') || undefined,
         status: url.searchParams.get('status') || 'all',
         approved: approved === null ? undefined : approved === '1' || approved === 'true',
+        limit: Number(url.searchParams.get('limit')) || 200,
       });
       return send(res, 200, { requests: rs.map(withScan) });
     }
@@ -567,6 +581,14 @@ export function createApp(overrides = {}, env = process.env) {
       // A versioned file never changes: cache it for long. Without a version, always check for a new one.
       res.writeHead(200, { ...headers, 'Cache-Control': url.searchParams.has('v') ? 'public, max-age=31536000, immutable' : 'no-cache' });
       return fs.createReadStream(path.join(PUBLIC_DIR, name)).pipe(res);
+    }
+    if (p === '/vendor/jspdf.js' && req.method === 'GET') {
+      if (!JSPDF) throw new HttpError(404, 'The PDF library is not installed (npm install jspdf)');
+      res.writeHead(200, {
+        'Content-Type': 'text/javascript; charset=utf-8', 'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': url.searchParams.has('v') ? 'public, max-age=31536000, immutable' : 'no-cache',
+      });
+      return fs.createReadStream(JSPDF.file).pipe(res);
     }
     const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
     const setCookie = (v, age) => ({ 'Set-Cookie': `${COOKIE}=${encodeURIComponent(v)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${secure}` });

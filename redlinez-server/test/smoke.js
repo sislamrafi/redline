@@ -175,6 +175,26 @@ await run('MCP: agents can read and security-check feedback waiting for approval
   await agent.close();
 });
 
+await run('PDF export: the library and the module are served by the server itself', {}, async (app, base) => {
+  const html = await fetch(`${base}/`).then((r) => r.text());
+  const lib = /name="rlz-jspdf" content="(\/vendor\/jspdf\.js\?v=[\d.]+)"/.exec(html)?.[1];
+  const mod = /name="rlz-export" content="(\/export-pdf\.js\?v=[^"]+)"/.exec(html)?.[1];
+  assert.ok(lib && mod, 'the page names both, versioned');
+  const L = await fetch(`${base}${lib}`);
+  assert.equal(L.status, 200);
+  assert.match(L.headers.get('content-type'), /javascript/);
+  assert.match(L.headers.get('cache-control'), /immutable/);
+  assert.match(await L.text(), /jsPDF/);
+  const E = await fetch(`${base}${mod}`);
+  assert.equal(E.status, 200);
+  assert.match(await E.text(), /export async function exportPdf/);
+  assert.match(html, /id="export"/);
+  // the export asks for more than the dashboard's 200 newest
+  for (let i = 0; i < 3; i++) await post(`${base}/api/requests`, payload());
+  assert.equal((await fetch(`${base}/api/requests?status=all&limit=2`).then(json)).body.requests.length, 2);
+  assert.equal((await fetch(`${base}/api/requests?status=all&limit=1000`).then(json)).body.requests.length, 3);
+});
+
 await run('hosted mode: tokens, project scope, public triage, limits', { REDLINEZ_ADMIN_TOKEN: 'admin-secret', REDLINEZ_RATE_PER_MINUTE: '0' }, async (app, base) => {
   const a = app.store.createProject({ name: 'A', mode: 'public', monthlyLimit: 2, allowedOrigins: ['https://a.example'] });
   const b = app.store.createProject({ name: 'B' });

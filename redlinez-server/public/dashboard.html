@@ -7,6 +7,8 @@
   <title>Redlinez</title>
   <link rel="icon" href="/logo.svg">
   <link rel="stylesheet" href="/dashboard.css">
+  <meta name="rlz-export" content="/export-pdf.js">
+  <meta name="rlz-jspdf" content="/vendor/jspdf.js">
 </head>
 <body>
   <header class="top">
@@ -26,6 +28,7 @@
   <main id="app" class="layout" hidden>
     <aside class="side">
       <nav id="tabs" class="tabs" role="tablist" aria-label="Filter feedback"></nav>
+      <div class="side-tools"><button id="export" class="btn small" type="button" title="Download the feedback and its status as one PDF">Export PDF</button></div>
       <div id="list" class="list" role="tabpanel" aria-label="Feedback requests"></div>
     </aside>
     <section id="detail" class="detail" aria-live="polite"></section>
@@ -53,6 +56,7 @@
   </form>
 
   <main id="page" class="page" hidden></main>
+  <dialog id="export-dlg" class="export-dlg" aria-labelledby="export-title"></dialog>
   <dialog id="zoom" class="zoom"><img id="zoom-img" alt="Screenshot"></dialog>
   <script src="/dashboard.js" type="module"></script>
 </body>

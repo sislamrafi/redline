@@ -196,3 +196,14 @@ a.btn { display: inline-block; text-decoration: none; }
 .scan.high { border-color: #d92d20; background: color-mix(in srgb, #d92d20 8%, transparent); }
 .scan.medium { border-color: #f79009; background: color-mix(in srgb, #f79009 8%, transparent); }
 .scan.none { color: var(--muted); border: 0; padding: 0; }
+.side-tools { display: flex; justify-content: flex-end; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.export-dlg { border: 1px solid var(--line); border-radius: 14px; padding: 0; width: min(440px, 92vw); background: var(--surface); color: var(--fg); }
+.export-dlg::backdrop { background: rgb(0 0 0 / 0.35); }
+.export-form { padding: 20px; display: flex; flex-direction: column; gap: 10px; }
+.export-form h2 { margin: 0; font-size: 18px; }
+.export-form p { margin: 0; }
+.export-form .check { display: flex; align-items: center; gap: 8px; }
+.export-form .actions { display: flex; gap: 8px; margin-top: 6px; }
+.export-status:empty { display: none; }
+.export-form .field { flex: none; }
+.export-form h2 { text-transform: none; letter-spacing: 0; color: var(--fg); }

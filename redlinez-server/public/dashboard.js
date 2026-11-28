@@ -623,6 +623,70 @@ function live() {
   };
 }
 
+// ---------- export to PDF ----------
+// Everything (or one tab, one website) as one PDF: a summary page, then each request with its marks,
+// statuses, agent notes and screenshot. Built in the browser by /export-pdf.js, loaded on first use.
+const assetUrl = (name, fallback) => document.querySelector(`meta[name="${name}"]`)?.content || fallback;
+
+async function openExport() {
+  const dlg = $('export-dlg');
+  let sites = [];
+  try { sites = (await api('/api/projects')).projects || []; } catch { /* a project secret cannot list websites */ }
+  const server = await api('/api/server').catch(() => ({}));
+  const tabSel = h('select', { name: 'scope' }, TABS.map((t) => h('option', { value: t.id, selected: t.id === state.tab ? true : null }, t.id === 'all' ? 'Everything (all tabs)' : t.label)));
+  const ids = [...new Set((state.all || []).map((r) => r.projectId))];
+  const nameOf = (id) => sites.find((p) => p.id === id)?.name || id;
+  const siteSel = h('select', { name: 'website' }, h('option', { value: '' }, 'All websites'), ids.map((id) => h('option', { value: id, selected: state.website === id ? true : null }, nameOf(id))));
+  const shots = h('input', { type: 'checkbox', name: 'shots', checked: true });
+  const count = h('p', { class: 'muted export-count' });
+  const status = h('p', { class: 'export-status', role: 'status' });
+  const pick = () => {
+    const tab = TABS.find((t) => t.id === tabSel.value);
+    return (state.all || []).filter((r) => tab.test(r) && (!siteSel.value || r.projectId === siteSel.value));
+  };
+  const recount = () => { const n = pick().length; count.textContent = `${n} request${n === 1 ? '' : 's'} will be in the PDF.`; };
+  tabSel.addEventListener('change', recount);
+  siteSel.addEventListener('change', recount);
+  recount();
+  const go = h('button', { class: 'btn primary', type: 'submit' }, 'Download PDF');
+  dlg.replaceChildren(h('form', { method: 'dialog', class: 'export-form', onsubmit: async (e) => {
+    e.preventDefault();
+    go.disabled = true;
+    status.textContent = 'Preparing…';
+    try {
+      // The full list (the dashboard keeps the newest 200); approved and waiting items alike.
+      const all = (await api(`/api/requests?status=all&limit=1000${siteSel.value ? `&project=${encodeURIComponent(siteSel.value)}` : ''}`)).requests;
+      const tab = TABS.find((t) => t.id === tabSel.value);
+      const chosen = all.filter(tab.test);
+      const { exportPdf } = await import(assetUrl('rlz-export', '/export-pdf.js'));
+      const out = await exportPdf(chosen, nameOf, {
+        scope: tab.id === 'all' ? 'Everything' : `${tab.label} only`,
+        website: siteSel.value ? nameOf(siteSel.value) : ids.length > 1 ? `All (${ids.length})` : ids[0] ? nameOf(ids[0]) : '—',
+        screenshots: shots.checked,
+        serverName: server.serverName || location.host,
+        jspdfSrc: assetUrl('rlz-jspdf', '/vendor/jspdf.js'),
+        onProgress: (i, n) => { status.textContent = `Adding ${i} of ${n}…`; },
+      });
+      status.textContent = `Downloaded ${out.name} (${out.pages} page${out.pages === 1 ? '' : 's'}).`;
+      setTimeout(() => dlg.open && dlg.close(), 1200);
+    } catch (err) {
+      status.textContent = `Could not create the PDF: ${err.message}`;
+    } finally {
+      go.disabled = false;
+    }
+  } },
+    h('h2', { id: 'export-title' }, 'Export feedback as PDF'),
+    h('p', { class: 'muted' }, 'One PDF with a summary and every request: its status, each mark with its comment, the element, what the agent did and reviewer feedback.'),
+    field('Which feedback', tabSel),
+    ids.length > 1 || state.website ? field('Website', siteSel) : null,
+    h('label', { class: 'check' }, shots, ' Include screenshots'),
+    count,
+    status,
+    h('div', { class: 'actions' }, go, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Cancel'))));
+  dlg.showModal();
+}
+$('export')?.addEventListener('click', () => openExport().catch((e) => alert(e.message)));
+
 async function boot() {
   try { state.me = await api('/api/me'); } catch (e) {
     if (e.status !== 401) { document.body.append(h('p', { class: 'empty' }, e.message)); return; }
