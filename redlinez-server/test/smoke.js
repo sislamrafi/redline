@@ -231,4 +231,115 @@ await (async () => {
   } finally { await app.close(); fs.rmSync(dataDir, { recursive: true, force: true }); }
 })();
 
+await run('accounts: websites, API keys and isolation between users', { REDLINEZ_ADMIN_TOKEN: 'admin-secret', REDLINEZ_RATE_PER_MINUTE: '0', REDLINEZ_SIGNUP: 'open' }, async (app, base) => {
+  const jpost = (u, body, headers = {}) => post(`${base}${u}`, body, headers);
+  // Ada signs up on the dashboard; Bob is created by the server owner.
+  const signup = await fetch(`${base}/api/signup`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'Ada@Example.com', name: 'Ada', password: 'correct horse' }) });
+  assert.equal(signup.status, 201);
+  const adaCookie = signup.headers.get('set-cookie').split(';')[0];
+  const adaKey = (await signup.json()).apiKey;
+  assert.match(adaKey, /^rlz_uk_/);
+  const bob = app.store.createUser({ email: 'bob@example.com', password: 'another password' });
+  assert.equal((await jpost('/api/signup', { email: 'ada@example.com', password: 'whatever123' })).status, 409, 'one account per email');
+  assert.equal((await jpost('/api/signup', { email: 'x@example.com', password: 'short' })).status, 400);
+
+  // Ada adds her website from the dashboard (session cookie), with its domain.
+  const created = await fetch(`${base}/api/projects`, { method: 'POST', headers: { 'content-type': 'application/json', cookie: adaCookie }, body: JSON.stringify({ name: 'Ledgerly', domains: ['ledgerly.com', 'http://localhost:3111'], monthlyLimit: 999999 }) }).then(json);
+  assert.equal(created.status, 201);
+  const ledgerly = created.body.project;
+  assert.deepEqual(ledgerly.allowedOrigins, ['https://ledgerly.com', 'https://www.ledgerly.com', 'http://localhost:3111']);
+  assert.equal(ledgerly.monthlyLimit, null, 'an account cannot set its own limit');
+  const bobSite = app.store.createProject({ name: 'Bob shop', ownerId: bob.user.id, domains: ['bob.shop'] });
+
+  // Feedback arrives for both sites from their own domains only.
+  assert.equal((await jpost('/api/requests', payload({ note: 'ada 1' }), { 'x-redlinez-key': ledgerly.key, origin: 'https://www.ledgerly.com' })).status, 201);
+  assert.equal((await jpost('/api/requests', payload({ note: 'ada 2' }), { 'x-redlinez-key': ledgerly.key, origin: 'http://localhost:3111' })).status, 201);
+  assert.equal((await jpost('/api/requests', payload({ note: 'bob 1' }), { 'x-redlinez-key': bobSite.key, origin: 'https://bob.shop' })).status, 201);
+  assert.equal((await jpost('/api/requests', payload(), { 'x-redlinez-key': ledgerly.key, origin: 'https://bob.shop' })).status, 403, 'another domain cannot use Ada\'s key');
+
+  // Each account sees only its own websites, by session and by API key.
+  const asAda = await fetch(`${base}/api/requests`, { headers: { cookie: adaCookie } }).then(json);
+  assert.deepEqual(asAda.body.requests.map((r) => r.note).sort(), ['ada 1', 'ada 2']);
+  const asBob = await fetch(`${base}/api/requests`, { headers: { authorization: `Bearer ${bob.apiKey}` } }).then(json);
+  assert.deepEqual(asBob.body.requests.map((r) => r.note), ['bob 1']);
+  const bobsId = asBob.body.requests[0].id;
+  assert.equal((await fetch(`${base}/api/requests/${bobsId}`, { headers: { cookie: adaCookie } })).status, 404);
+  assert.equal((await fetch(`${base}/files/${bobsId}/annotated.png`, { headers: { cookie: adaCookie } })).status, 404);
+  assert.equal((await fetch(`${base}/api/projects/${bobSite.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json', cookie: adaCookie }, body: '{"name":"mine"}' })).status, 404);
+  const adaProjects = await fetch(`${base}/api/projects`, { headers: { authorization: `Bearer ${adaKey}` } }).then(json);
+  assert.deepEqual(adaProjects.body.projects.map((p) => p.name), ['Ledgerly']);
+  const all = await fetch(`${base}/api/requests`, { headers: { authorization: 'Bearer admin-secret' } }).then(json);
+  assert.equal(all.body.requests.length, 3, 'the admin sees everything');
+
+  // MCP with Ada's API key: only Ada's feedback.
+  const adaAgent = await mcpClient(base, adaKey);
+  const listed = textOf(await adaAgent.callTool({ name: 'list_edit_requests', arguments: { status: 'all' } }));
+  assert.equal(listed.split('\n').length, 2);
+  assert.doesNotMatch(listed, new RegExp(bobsId));
+  const denied = await adaAgent.callTool({ name: 'get_edit_request', arguments: { id: bobsId } });
+  assert.equal(denied.isError, true);
+  await adaAgent.close();
+
+  // Email + password login, a new API key replaces the old one, logout ends the session.
+  const login = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'ada@example.com', password: 'correct horse' }) });
+  assert.equal(login.status, 200);
+  assert.equal((await jpost('/api/login', { email: 'ada@example.com', password: 'wrong' })).status, 401);
+  const rotated = await fetch(`${base}/api/me/api-key`, { method: 'POST', headers: { cookie: adaCookie } }).then(json);
+  assert.equal((await fetch(`${base}/api/requests`, { headers: { authorization: `Bearer ${adaKey}` } })).status, 401, 'old key is dead');
+  assert.equal((await fetch(`${base}/api/requests`, { headers: { authorization: `Bearer ${rotated.body.apiKey}` } })).status, 200);
+  const me = await fetch(`${base}/api/me`, { headers: { cookie: adaCookie } }).then(json);
+  assert.equal(me.body.user.email, 'ada@example.com');
+  assert.equal(me.body.user.apiKeyHint, rotated.body.apiKey.slice(-4));
+  await fetch(`${base}/api/logout`, { method: 'POST', headers: { cookie: adaCookie } });
+  assert.equal((await fetch(`${base}/api/me`, { headers: { cookie: adaCookie } })).status, 401);
+  // A project secret reads its own website but cannot manage websites.
+  assert.equal((await fetch(`${base}/api/projects`, { headers: { authorization: `Bearer ${bobSite.secret}` } })).status, 403);
+});
+
+await run('closed sign-up by default', { REDLINEZ_ADMIN_TOKEN: 'admin-secret' }, async (app, base) => {
+  assert.equal((await post(`${base}/api/signup`, { email: 'eve@example.com', password: 'longenough' })).status, 403);
+});
+
+await run('reporter history: own submissions only, confirm and reopen', { REDLINEZ_RATE_PER_MINUTE: '0' }, async (app, base) => {
+  const { signUserId } = await import('../src/identity.js');
+  const local = app.store.defaultProject();
+  const tokA = 'browser-A-0123456789abcdef', tokB = 'browser-B-0123456789abcdef';
+  const sendAs = (tok, extra = {}) => post(`${base}/api/requests`, payload({ reporter: { anonId: 'x', ...extra }, note: `from ${tok}` }), { 'x-redlinez-reporter': tok });
+  const a1 = (await sendAs(tokA)).body.id;
+  await sendAs(tokB);
+  const sig = signUserId(local.secret, 'user-42');
+  const a2 = (await sendAs(tokB, { id: 'user-42', signature: sig })).body.id; // same person, other device
+
+  const hist = (tok, headers = {}) => fetch(`${base}/api/my-requests`, { headers: { 'x-redlinez-reporter': tok, ...headers } }).then(json);
+  const forA = await hist(tokA);
+  assert.deepEqual(forA.body.requests.map((r) => r.id), [a1]);
+  assert.equal(forA.body.requests[0].reporter, undefined, 'no IP or reporter data in history');
+  assert.ok(!JSON.stringify(forA.body).includes('127.0.0.1'));
+  assert.equal((await hist(tokB)).body.requests.length, 2);
+  // signed-in on device A: sees device A's and their signed submission from device B
+  const signedIn = await hist(tokA, { 'x-redlinez-user': 'user-42', 'x-redlinez-signature': sig });
+  assert.deepEqual(signedIn.body.requests.map((r) => r.id).sort(), [a1, a2].sort());
+  const forged = await hist(tokA, { 'x-redlinez-user': 'user-42', 'x-redlinez-signature': 'f'.repeat(64) });
+  assert.deepEqual(forged.body.requests.map((r) => r.id), [a1], 'a forged signature adds nothing');
+  assert.equal((await fetch(`${base}/api/my-requests`)).status, 401);
+  assert.equal((await fetch(`${base}/api/my-requests/${a1}`, { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-redlinez-reporter': tokB }, body: '{"marks":[{"n":1,"status":"open"}]}' })).status, 404, 'cannot touch someone else\'s');
+  const img = await fetch(`${base}/api/my-requests/${a1}/annotated`, { headers: { 'x-redlinez-reporter': tokA } });
+  assert.equal(img.status, 200);
+  assert.equal((await fetch(`${base}/api/my-requests/${a1}/annotated`, { headers: { 'x-redlinez-reporter': tokB } })).status, 404);
+
+  // The agent finishes mark 1; the reporter confirms it and reopens mark 2 with a note.
+  app.store.updateStatus(a1, { marks: [{ n: 1, status: 'review', note: 'Changed Button.tsx' }], by: 'agent' });
+  const patch = (body, tok = tokA) => fetch(`${base}/api/my-requests/${a1}`, { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-redlinez-reporter': tok }, body: JSON.stringify(body) }).then(json);
+  assert.equal((await patch({ marks: [{ n: 2, status: 'done' }] })).status, 400, 'cannot confirm what the agent did not finish');
+  assert.equal((await patch({ marks: [{ n: 1, status: 'wontfix' }] })).status, 400, 'reporters only confirm or reopen');
+  const after = await patch({ marks: [{ n: 1, status: 'done' }, { n: 2, status: 'open', feedback: 'Still too much space' }] });
+  assert.equal(after.status, 200);
+  assert.equal(after.body.request.marks[0].status, 'done');
+  assert.equal(after.body.request.marks[0].agentNote, 'Changed Button.tsx');
+  assert.equal(after.body.request.marks[1].userFeedback, 'Still too much space');
+  const cors = await fetch(`${base}/api/my-requests`, { method: 'OPTIONS', headers: { origin: 'http://localhost:3000', 'access-control-request-method': 'PATCH' } });
+  assert.equal(cors.status, 204);
+  assert.match(cors.headers.get('access-control-allow-headers'), /X-Redlinez-Reporter/);
+});
+
 console.log('all good');

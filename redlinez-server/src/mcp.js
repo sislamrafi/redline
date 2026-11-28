@@ -7,7 +7,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { renderPrompt, progress, STATUS_LABEL, ACTIVE, MIME_BY_EXT, DETAIL_LEVELS } from './store.js';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 
 const INSTRUCTIONS = `Redlinez collects UI feedback that people mark directly inside a running web app: they select an element
 or draw a box, and write what should change. Each submission is an "edit request" with numbered marks.
@@ -29,7 +29,8 @@ const text = (t) => ({ type: 'text', text: t });
 
 export function buildMcpServer({ store, auth, baseUrl }) {
   const server = new McpServer({ name: 'redlinez-server', version: VERSION }, { instructions: INSTRUCTIONS });
-  const projectId = auth.role === 'project' ? auth.project.id : undefined;
+  // An agent sees only the websites its key belongs to: one (project secret), an account's (API key), or all (admin).
+  const projectIds = auth.role === 'admin' ? undefined : auth.projectIds;
   const agent = () => server.server.getClientVersion?.()?.name;
 
   const img = (rel) => {
@@ -41,10 +42,10 @@ export function buildMcpServer({ store, auth, baseUrl }) {
   // Agents only ever see approved requests of their own project.
   const visible = (id) => {
     const r = store.getRequest(id);
-    if (!r || !r.approved || (projectId && r.projectId !== projectId)) throw new Error(`No edit request with id ${id}`);
+    if (!r || !r.approved || (projectIds && !projectIds.includes(r.projectId))) throw new Error(`No edit request with id ${id}`);
     return r;
   };
-  const list = (status) => store.listRequests({ projectId, status, approved: true });
+  const list = (status) => store.listRequests({ projectIds, status, approved: true });
   const resolveId = (id) => {
     if (id && id !== 'latest') return id;
     const pick = list('active')[0];
@@ -163,7 +164,7 @@ export function buildMcpServer({ store, auth, baseUrl }) {
         resolve(result);
       };
       const onChange = (e) => {
-        if (!['created', 'approved'].includes(e.type) || (projectId && e.projectId !== projectId)) return;
+        if (!['created', 'approved'].includes(e.type) || (projectIds && !projectIds.includes(e.projectId))) return;
         const r = store.getRequest(e.id);
         if (r?.approved && ACTIVE.includes(r.status)) done(hit(r));
       };

@@ -8,7 +8,7 @@ import { installDiagnostics, readDiagnostics } from './diagnostics.js';
 import { ACCENT, bboxOf, simplify, pathLength, svgPath, markBounds } from './shapes.js';
 import { createOutbox, openBackend, classifyResponse, newClientId } from './outbox.js';
 
-export const SDK_VERSION = '0.2.0';
+export const SDK_VERSION = '0.3.0';
 export const LOCAL_SERVER = 'http://localhost:4480';
 export const CLOUD_SERVER = 'https://api.redlinez.dev';
 const HOST_TAG = 'redlinez-root';
@@ -21,6 +21,9 @@ const ICONS = {
   arrow: '<path d="M5 19L19 5M9 5h10v10"/>',
   text: '<path d="M5 6V4h14v2M12 4v16M9 20h6"/>',
   grip: '<g fill="currentColor" stroke="none"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></g>',
+  history: '<path d="M3 12a9 9 0 109-9 9.7 9.7 0 00-6.7 2.8L3 8M3 3v5h5M12 7v5l3 2"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  refresh: '<path d="M20 11a8 8 0 10-2.3 5.7M20 4v7h-7"/>',
   undo: '<path d="M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3"/>',
   hide: '<path d="M3 3l18 18M10.6 5.1A9.9 9.9 0 0122 12a15 15 0 01-3 3.8M6.6 6.6A15 15 0 002 12s4 7 10 7a9.6 9.6 0 004.2-1M9.9 9.9a3 3 0 004.2 4.2"/>',
 };
@@ -90,6 +93,35 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .pop .btn { color: #1f211d; border-color: #d3d4cb; }
 .pop .btn.send { color: #fff; }
 .pop .keys { font-size: 11.5px; color: #8a8d84; margin-top: 6px; }
+.panel { position: fixed; top: 12px; right: 12px; bottom: 12px; width: 380px; max-width: calc(100vw - 24px); z-index: 2147483647; background: #fff; color: #1f211d;
+  border: 1px solid #d3d4cb; border-radius: 14px; box-shadow: 0 10px 40px rgb(0 0 0 / .3); display: flex; flex-direction: column; overflow: hidden; cursor: default; }
+.panel header { display: flex; align-items: center; gap: 8px; padding: 12px 12px 10px 16px; border-bottom: 1px solid #ecebe4; }
+.panel header b { flex: 1; font-size: 15px; }
+.panel .ibtn { border: 0; background: transparent; color: #55584f; padding: 6px; border-radius: 8px; display: grid; place-items: center; }
+.panel .ibtn:hover { background: #f1f0ea; }
+.panel .state { font-size: 12px; color: #6b6e66; padding: 8px 16px; border-bottom: 1px solid #ecebe4; background: #fafaf7; }
+.panel .state.off { color: #7a5410; background: #fdf6e7; }
+.panel .list { overflow-y: auto; padding: 8px; flex: 1; }
+.panel .empty { color: #6b6e66; padding: 24px 12px; text-align: center; }
+.panel h4 { margin: 10px 8px 6px; font-size: 11.5px; letter-spacing: .05em; text-transform: uppercase; color: #8a8d84; }
+.item { border: 1px solid #ecebe4; border-radius: 10px; margin-bottom: 8px; }
+.item > .head { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: inherit; padding: 10px 12px; }
+.item .t { font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.item .m { color: #6b6e66; font-size: 12px; margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.item .body { padding: 0 12px 12px; }
+.chip { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.chip.open { color: #c8331c; } .chip.in_progress, .chip.partial { color: #2f6fb3; } .chip.review { color: #a06a12; } .chip.done { color: #2e7d4f; }
+.chip.wontfix, .chip.waiting, .chip.pending { color: #6b6e66; }
+.hmark { border-top: 1px solid #f1f0ea; padding: 8px 0; font-size: 13px; }
+.hmark .n { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: ${ACCENT}; color: #fff; font-size: 11px; font-weight: 700; margin-right: 6px; }
+.hmark .anote { margin: 6px 0 0 26px; padding: 5px 9px; border-left: 3px solid #2f6fb3; background: #f4f8fc; border-radius: 0 6px 6px 0; white-space: pre-wrap; }
+.hmark .anote.you { border-left-color: #a06a12; background: #fdf8ee; }
+.hmark .acts { margin: 8px 0 0 26px; display: flex; gap: 6px; flex-wrap: wrap; }
+.sbtn { border: 1px solid #d3d4cb; background: #fff; color: #1f211d; border-radius: 8px; padding: 4px 10px; font-size: 12.5px; }
+.sbtn.ok { background: #2e7d4f; border-color: #2e7d4f; color: #fff; }
+.item img { width: 100%; border: 1px solid #ecebe4; border-radius: 8px; margin-top: 8px; }
+.timeline { margin: 8px 0 0; padding: 0; list-style: none; font-size: 12px; color: #6b6e66; }
+.timeline li { padding: 2px 0; }
 .toast { position: fixed; bottom: 76px; left: 50%; transform: translateX(-50%); z-index: 2147483647; background: #1f211d; color: #fff; padding: 10px 16px; border-radius: 10px;
   box-shadow: 0 6px 24px rgb(0 0 0 / .35); max-width: calc(100vw - 24px); }
 .toast.err { background: #a3261a; }
@@ -146,6 +178,16 @@ function anonId() {
   return id;
 }
 
+// A random secret for this browser. Submissions carry it, and only it can read them back in History.
+function reporterToken() {
+  let t = storage.get('redlinez_reporter');
+  if (!t || !/^[\w-]{16,100}$/.test(t)) {
+    t = `rp-${newClientId().replace(/-/g, '')}${Math.random().toString(36).slice(2, 10)}`;
+    storage.set('redlinez_reporter', t);
+  }
+  return t;
+}
+
 // A team invite arrives once as ?redlinez=<token> and is remembered for later visits.
 function inviteToken() {
   try {
@@ -179,7 +221,7 @@ export async function postSubmission({ serverUrl, projectKey }, payload, timeout
   try {
     const res = await fetch(`${serverUrl}/api/requests`, {
       method: 'POST', signal: ctl.signal,
-      headers: { 'Content-Type': 'application/json', ...(payload.clientId ? { 'Idempotency-Key': payload.clientId } : {}), ...(projectKey ? { 'X-Redlinez-Key': projectKey } : {}) },
+      headers: { 'Content-Type': 'application/json', ...(payload.clientId ? { 'Idempotency-Key': payload.clientId } : {}), ...(payload.reporter?.token ? { 'X-Redlinez-Reporter': payload.reporter.token } : {}), ...(projectKey ? { 'X-Redlinez-Key': projectKey } : {}) },
       body: JSON.stringify(payload),
     });
     const body = await res.json().catch(() => ({}));
@@ -251,16 +293,18 @@ export function mountRedlinez(options = {}) {
   const count = el('span', { class: 'count' });
   const noteInput = el('input', { class: 'note', type: 'text', placeholder: 'Overall note (optional)', 'aria-label': 'Overall note', maxlength: '2000' });
   const undoBtn = el('button', { class: 'btn icon', type: 'button', title: 'Undo last mark (Ctrl/⌘+Z)', 'aria-label': 'Undo last mark', onclick: () => undo() }, icon('undo'));
+  const historyBtn = el('button', { class: 'btn icon', type: 'button', title: 'Your feedback and what was done (Y)', 'aria-label': 'Your feedback history', onclick: () => toggleHistory() }, icon('history'));
   const sendBtn = el('button', { class: 'btn send', type: 'button', text: 'Send', onclick: () => send() });
   const cancelBtn = el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => close() });
   const grip = el('button', { class: 'grip', type: 'button', title: 'Drag to move the toolbar', 'aria-label': 'Move the toolbar' }, icon('grip'));
-  const bar = el('div', { class: 'bar', hidden: true, role: 'toolbar', 'aria-label': 'Redline tools' }, grip, tools, count, noteInput, undoBtn, sendBtn, cancelBtn);
+  const bar = el('div', { class: 'bar', hidden: true, role: 'toolbar', 'aria-label': 'Redline tools' }, grip, tools, count, noteInput, undoBtn, historyBtn, sendBtn, cancelBtn);
   const hint = el('div', { class: 'hint', hidden: true });
   const pop = el('div', { class: 'pop', hidden: true, role: 'dialog', 'aria-label': 'Comment for this mark' });
   const toast = el('div', { class: 'toast', hidden: true, role: 'status' });
-  ui.append(launch, layer, ink, hoverBox, hoverTag, dragBox, marksBox, hint, bar, pop, toast);
+  const panel = el('aside', { class: 'panel', hidden: true, 'aria-label': 'Your feedback' });
+  ui.append(launch, layer, ink, hoverBox, hoverTag, dragBox, marksBox, hint, bar, pop, panel, toast);
   noteInput.addEventListener('input', refresh);
-  for (const node of [bar, pop]) node.addEventListener('pointerdown', (e) => e.stopPropagation());
+  for (const node of [bar, pop, panel]) node.addEventListener('pointerdown', (e) => e.stopPropagation());
 
   const show = (node, on) => { node.hidden = !on; };
   const place = (node, r) => Object.assign(node.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
@@ -389,6 +433,7 @@ export function mountRedlinez(options = {}) {
     pendingBadge.textContent = String(state.pending);
     show(pendingBadge, state.pending > 0);
     if (!launch.hidden && !btn.press) homeButton(); // the badge makes the button wider: keep it on screen
+    if (hist.open) renderHistory();
     launch.title = state.pending
       ? `${state.pending} waiting to be sent to the Redlinez server. Click to mark what should change. Drag to move.`
       : `Click to mark what should change${opt.hotkey ? ` (${opt.hotkey})` : ''}. Drag to move.`;
@@ -408,6 +453,173 @@ export function mountRedlinez(options = {}) {
   const retryTimer = setInterval(() => { if (state.pending > 0) flush(); }, 20000);
   const onOnline = () => flush({ force: true });
   const onVisible = () => { if (document.visibilityState === 'visible' && state.pending > 0) flush(); };
+
+  // ---------- history: what this person sent and what happened to it ----------
+  const STATUS_TEXT = { open: 'Open', in_progress: 'Agent working', partial: 'Partly done', review: 'Fixed, please check', done: 'Done', wontfix: "Won't fix" };
+  const CACHE_KEY = `redlinez_history:${opt.serverUrl}|${opt.projectKey || ''}`;
+  const hist = { open: false, loading: false, data: null, savedAt: null, online: null, expanded: new Set(), images: new Map(), timer: 0 };
+  function historyHeaders() {
+    const h = { 'X-Redlinez-Reporter': reporterToken() };
+    if (opt.projectKey) h['X-Redlinez-Key'] = opt.projectKey;
+    if (user?.id != null && userSignature) { h['X-Redlinez-User'] = String(user.id); h['X-Redlinez-Signature'] = userSignature; }
+    return h;
+  }
+  async function historyFetch(path, init = {}) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 8000);
+    try {
+      return await fetch(`${opt.serverUrl}${path}`, { ...init, signal: ctl.signal, headers: { ...historyHeaders(), ...(init.headers || {}) } });
+    } finally { clearTimeout(t); }
+  }
+  async function loadHistory() {
+    hist.loading = true;
+    renderHistory();
+    try {
+      const res = await historyFetch('/api/my-requests');
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      hist.data = body.requests;
+      hist.savedAt = Date.now();
+      hist.online = true;
+      // Kept for when the server cannot be reached: text only, no screenshots.
+      storage.set(CACHE_KEY, JSON.stringify({ savedAt: hist.savedAt, requests: body.requests.slice(0, 40) }));
+    } catch {
+      hist.online = false;
+      if (!hist.data) {
+        try { const c = JSON.parse(storage.get(CACHE_KEY) || 'null'); if (c) { hist.data = c.requests; hist.savedAt = c.savedAt; } } catch { /* ignore */ }
+      }
+    }
+    hist.loading = false;
+    renderHistory();
+  }
+  function toggleHistory(force) {
+    hist.open = force ?? !hist.open;
+    show(panel, hist.open);
+    historyBtn.setAttribute('aria-pressed', String(hist.open));
+    clearInterval(hist.timer);
+    if (hist.open) {
+      renderHistory();
+      loadHistory();
+      hist.timer = setInterval(loadHistory, 15000); // statuses change as the agent works
+    }
+  }
+  const ago = (t) => {
+    const s = (Date.now() - (typeof t === 'number' ? t : Date.parse(t))) / 1000;
+    if (s < 60) return 'just now';
+    if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+    if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+    return new Date(t).toLocaleDateString();
+  };
+  const chip = (status, text) => el('span', { class: `chip ${status}`, text: text || STATUS_TEXT[status] || status });
+  async function changeMarks(r, marks) {
+    try {
+      const res = await historyFetch(`/api/my-requests/${r.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ marks }) });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      say('Thanks, that was recorded.');
+      await loadHistory();
+    } catch (e) {
+      say(`Could not save that: ${e.message}. Is the Redlinez server reachable?`, 'err');
+    }
+  }
+  async function showImage(r, holder) {
+    if (hist.images.has(r.id)) { holder.replaceChildren(el('img', { src: hist.images.get(r.id), alt: 'Screenshot with your marks' })); return; }
+    holder.replaceChildren(el('span', { class: 'm', text: 'Loading the screenshot…' }));
+    try {
+      const res = await historyFetch(`/api/my-requests/${r.id}/annotated`);
+      if (!res.ok) throw new Error();
+      const url = URL.createObjectURL(await res.blob());
+      hist.images.set(r.id, url);
+      holder.replaceChildren(el('img', { src: url, alt: 'Screenshot with your marks' }));
+    } catch {
+      holder.replaceChildren(el('span', { class: 'm', text: 'The screenshot is not available right now.' }));
+    }
+  }
+  function markLabel(m) {
+    if (m.type === 'text') return `Text: “${m.label || ''}”`;
+    const what = m.target?.text ? `“${m.target.text.slice(0, 40)}”` : m.target?.component ? `<${m.target.component}>` : m.target?.tag || m.type;
+    return m.comment || what;
+  }
+  function requestCard(r) {
+    const open = hist.expanded.has(r.id);
+    const toggle = () => { open ? hist.expanded.delete(r.id) : hist.expanded.add(r.id); renderHistory(); };
+    const waiting = r.marks.filter((m) => m.status === 'review').length;
+    const head = el('button', { class: 'head', type: 'button', 'aria-expanded': String(open), onclick: toggle },
+      el('div', { class: 't', text: r.title || r.note || 'Feedback' }),
+      el('div', { class: 'm' }, r.approved === false ? chip('pending', 'Waiting for the team') : chip(r.status),
+        el('span', { text: `${r.marks.length} mark${r.marks.length === 1 ? '' : 's'}` }),
+        waiting ? el('span', { text: `${waiting} to check` }) : null,
+        el('span', { text: ago(r.createdAt) })));
+    const card = el('div', { class: 'item' }, head);
+    if (!open) return card;
+    const body = el('div', { class: 'body' });
+    if (r.note) body.append(el('div', { class: 'm', text: `Note: ${r.note}` }));
+    for (const m of r.marks) {
+      const row = el('div', { class: 'hmark' }, el('span', { class: 'n', text: String(m.n) }), el('span', { text: markLabel(m) }), ' ', chip(m.status));
+      if (m.agentNote) row.append(el('div', { class: 'anote', text: `What was done: ${m.agentNote}` }));
+      if (m.userFeedback) row.append(el('div', { class: 'anote you', text: `You said: ${m.userFeedback}` }));
+      if (hist.online && (m.status === 'review' || m.status === 'partial')) {
+        row.append(el('div', { class: 'acts' },
+          el('button', { class: 'sbtn ok', type: 'button', text: 'Confirm fixed', onclick: () => changeMarks(r, [{ n: m.n, status: 'done' }]) }),
+          el('button', { class: 'sbtn', type: 'button', text: 'Not fixed yet', onclick: () => {
+            const feedback = window.prompt('What is still wrong?') ?? null;
+            if (feedback !== null) changeMarks(r, [{ n: m.n, status: 'open', feedback: feedback || undefined }]);
+          } })));
+      } else if (hist.online && m.status === 'done') {
+        row.append(el('div', { class: 'acts' }, el('button', { class: 'sbtn', type: 'button', text: 'Reopen', onclick: () => {
+          const feedback = window.prompt('What is wrong now?') ?? null;
+          if (feedback !== null) changeMarks(r, [{ n: m.n, status: 'open', feedback: feedback || undefined }]);
+        } })));
+      }
+      body.append(row);
+    }
+    const steps = [{ at: r.createdAt, text: 'You sent it' }];
+    if (r.agentSeenAt) steps.push({ at: r.agentSeenAt, text: 'An agent picked it up' });
+    for (const h of r.history || []) {
+      if (h.by === 'agent' && h.status) steps.push({ at: h.at, text: `Agent: ${STATUS_TEXT[h.status] || h.status}${h.note ? ` — ${h.note}` : ''}` });
+      if ((h.by === 'user' || h.by === 'reporter') && h.status) steps.push({ at: h.at, text: `${h.by === 'user' ? 'Team' : 'You'}: ${STATUS_TEXT[h.status] || h.status}` });
+    }
+    body.append(el('ul', { class: 'timeline' }, ...steps.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).map((x) => el('li', { text: `${ago(x.at)} · ${x.text}` }))));
+    if (r.hasImage && hist.online) {
+      const holder = el('div');
+      holder.append(el('button', { class: 'sbtn', type: 'button', text: 'Show screenshot', onclick: () => showImage(r, holder) }));
+      if (hist.images.has(r.id)) showImage(r, holder);
+      body.append(holder);
+    }
+    if (r.page?.url) body.append(el('div', { class: 'm', text: r.page.url }));
+    card.append(body);
+    return card;
+  }
+  async function renderHistory() {
+    if (!hist.open) return;
+    const pendingItems = outbox ? await outbox.list() : [];
+    const stateLine = hist.loading && !hist.data ? el('div', { class: 'state', text: 'Loading…' })
+      : hist.online === false ? el('div', { class: 'state off', text: hist.savedAt ? `The Redlinez server is not reachable. Showing what was saved ${ago(hist.savedAt)}.` : 'The Redlinez server is not reachable, and nothing was saved in this browser yet.' })
+      : el('div', { class: 'state', text: 'Updates every few seconds while this is open.' });
+    const list = el('div', { class: 'list' });
+    if (pendingItems.length) {
+      list.append(el('h4', { text: 'Waiting to send' }));
+      for (const it of pendingItems) {
+        const p = it.payload;
+        list.append(el('div', { class: 'item' }, el('div', { class: 'head' },
+          el('div', { class: 't', text: p.marks?.find((m) => m.comment)?.comment || p.note || p.marks?.find((m) => m.text)?.text || 'Feedback' }),
+          el('div', { class: 'm' }, chip('waiting', 'Not sent yet'), el('span', { text: `${p.marks?.length || 0} mark${p.marks?.length === 1 ? '' : 's'}` }), el('span', { text: ago(it.createdAt) }),
+            it.lastError ? el('span', { text: it.lastError }) : null))));
+      }
+    }
+    const rs = hist.data || [];
+    if (rs.length) {
+      list.append(el('h4', { text: 'Sent' }));
+      rs.forEach((r) => list.append(requestCard(r)));
+    } else if (!pendingItems.length && !hist.loading) {
+      list.append(el('p', { class: 'empty', text: 'Nothing yet. Mark something on the page and press Send: you can follow it here.' }));
+    }
+    panel.replaceChildren(
+      el('header', {}, el('b', { text: 'Your feedback' }),
+        el('button', { class: 'ibtn', type: 'button', title: 'Refresh', 'aria-label': 'Refresh', onclick: () => { flush({ force: true }).then(loadHistory); } }, icon('refresh')),
+        el('button', { class: 'ibtn', type: 'button', title: 'Close', 'aria-label': 'Close history', onclick: () => toggleHistory(false) }, icon('close'))),
+      stateLine, list);
+  }
 
   function say(text, kind) {
     toast.textContent = text;
@@ -487,6 +699,8 @@ export function mountRedlinez(options = {}) {
     undoBtn.disabled = !state.order.length || state.sending;
     sendBtn.textContent = state.sending ? 'Sending…' : 'Send';
     for (const t of TOOLS) toolButtons[t.id].setAttribute('aria-pressed', String(state.tool === t.id));
+    // The toolbar's width changes with its content: keep a moved toolbar fully on screen.
+    if (state.active && bar.classList.contains('moved') && !barDrag.press) placeBar(parseFloat(bar.style.left) || 0, parseFloat(bar.style.top) || 0);
   }
 
   function reposition() {
@@ -724,6 +938,7 @@ export function mountRedlinez(options = {}) {
     state.down = null;
     noteInput.value = '';
     for (const node of [layer, bar, pop, hoverBox, hoverTag, dragBox, hint]) show(node, false);
+    toggleHistory(false);
     ink.style.display = 'none';
     preview.setAttribute('d', '');
     show(launch, true);
@@ -761,7 +976,7 @@ export function mountRedlinez(options = {}) {
         viewport: { w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio || 1 },
         scroll: { x: window.scrollX, y: window.scrollY }, language: navigator.language,
       },
-      reporter: { ...(user ? { id: user.id != null ? String(user.id) : undefined, name: user.name, email: user.email } : {}), signature: userSignature, anonId: anonId() },
+      reporter: { ...(user ? { id: user.id != null ? String(user.id) : undefined, name: user.name, email: user.email } : {}), signature: userSignature, anonId: anonId(), token: reporterToken() },
       build: opt.build || {},
       diagnostics: readDiagnostics(),
       marks: state.marks.map((m) => {
@@ -818,6 +1033,7 @@ export function mountRedlinez(options = {}) {
     if (e.key === 'Escape') { e.preventDefault(); close(); return; }
     if ((e.metaKey || e.ctrlKey) && k === 'z') { e.preventDefault(); undo(); return; }
     if (e.altKey || e.metaKey || e.ctrlKey) return;
+    if (k === 'y') { e.preventDefault(); toggleHistory(); return; }
     const tool = TOOLS.find((t) => t.key === k);
     if (tool) { e.preventDefault(); e.stopPropagation(); setTool(tool.id); return; }
     if (state.tool === 'select' && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); stepHover(e.key === 'ArrowUp' ? 'up' : 'down'); }
@@ -834,6 +1050,8 @@ export function mountRedlinez(options = {}) {
 
   const api = {
     open, close: () => close(true),
+    /** Open marking mode with the history panel showing. */
+    history: () => { open(); toggleHistory(true); },
     setUser(next, signature) { user = next || null; userSignature = signature; },
     /** Try to send everything waiting in this browser now. */
     flush: () => flush({ force: true }),
@@ -848,6 +1066,8 @@ export function mountRedlinez(options = {}) {
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisible);
       clearInterval(retryTimer);
+      clearInterval(hist.timer);
+      for (const u of hist.images.values()) URL.revokeObjectURL(u);
       cancelAnimationFrame(state.raf);
       clearTimeout(state.toastTimer);
       host.remove();

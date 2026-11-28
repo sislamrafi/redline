@@ -47,6 +47,8 @@ export interface PendingSubmission {
 
 export interface RedlinezInstance {
   open(): void;
+  /** Open marking mode with the history panel showing. */
+  history(): void;
   close(): void;
   /** Try to send everything saved in this browser now. */
   flush(): Promise<{ sent: { clientId: string; result: unknown }[]; failed: number; left: number }>;

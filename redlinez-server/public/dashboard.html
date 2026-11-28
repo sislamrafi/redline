@@ -33,9 +33,16 @@
   <form id="login" class="login" hidden>
     <img src="/logo.svg" alt="" width="48" height="48">
     <h1>Redlinez</h1>
-    <p>Enter the admin token or a project secret to see feedback.</p>
-    <input id="token" type="password" autocomplete="current-password" placeholder="Token" required>
-    <button class="btn primary" type="submit">Open dashboard</button>
+    <p>Sign in to see the feedback for your websites.</p>
+    <input id="name" type="text" autocomplete="name" placeholder="Your name" aria-label="Your name" hidden>
+    <input id="email" type="email" autocomplete="email" placeholder="Email" aria-label="Email">
+    <input id="password" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password">
+    <button id="login-submit" class="btn primary" type="submit">Sign in</button>
+    <button id="signup-link" class="linkish" type="button" hidden>Create an account</button>
+    <details>
+      <summary>Use a token instead</summary>
+      <input id="token" type="password" autocomplete="off" placeholder="Admin token, project secret or API key" aria-label="Token">
+    </details>
     <p id="login-error" class="error" role="alert"></p>
   </form>
 

@@ -187,42 +187,74 @@ function remove(r) {
 }
 
 // ---------- setup ----------
-async function openSetup() {
-  const me = state.me;
-  const dlg = $('setup');
-  const base = me.baseUrl || location.origin;
-  const projects = me.role === 'admin' ? (await api('/api/projects')).projects : [me.project];
-  const first = projects[0];
-  const keyLine = (p) => (p && (me.requireKey || p.id !== 'local') ? `\nNEXT_PUBLIC_REDLINEZ_PROJECT_KEY=${p.key}` : '');
-  const auth = me.open ? '' : ' --header "Authorization: Bearer <admin token or project secret>"';
-  const body = h('div', { class: 'setup-in' },
-    h('div', { class: 'setup-head' }, h('h1', {}, 'Setup'), h('button', { class: 'btn small', type: 'button', onclick: () => dlg.close() }, 'Close')),
-    h('h2', {}, '1. Add Redlinez to your app'),
-    h('pre', {}, 'npm install redlinez-react-js'),
-    h('pre', {}, "// Next.js: app/layout.tsx · React: your root component\nimport { Redlinez } from 'redlinez-react-js';\n\n<Redlinez />"),
-    h('h2', {}, '2. Point it at this server (.env.local)'),
-    h('pre', {}, `NEXT_PUBLIC_REDLINEZ_SERVER_URL=${base}${keyLine(first)}`),
-    h('h2', {}, '3. Connect your agent'),
-    h('pre', {}, `claude mcp add --transport http redlinez-server ${base}/mcp${auth}`),
-    h('h2', {}, me.role === 'admin' ? 'Projects' : 'Project'),
-    projects.filter(Boolean).map((p) => h('div', { class: 'project' },
-      h('b', {}, p.name), ` · mode: ${p.mode || 'chosen by the app'} · limit: ${p.monthlyLimit ?? 'server default'}`,
-      h('dl', { class: 'facts' },
-        h('dt', {}, 'Project key'), h('dd', { class: 'mono' }, p.key),
-        p.secret && [h('dt', {}, 'Secret'), h('dd', { class: 'mono' }, p.secret)],
-        p.inviteToken && [h('dt', {}, 'Invite link'), h('dd', { class: 'mono' }, `https://your-app.example/?redlinez=${p.inviteToken}`)]))),
-    me.role === 'admin' && h('form', { class: 'row', onsubmit: async (e) => {
+const envLines = (base, p, showKey) => `NEXT_PUBLIC_REDLINEZ_SERVER_URL=${base}${showKey ? `\nNEXT_PUBLIC_REDLINEZ_PROJECT_KEY=${p.key}` : ''}`;
+const originsText = (o) => (o === '*' ? 'any website' : o.join(', '));
+
+function websiteCard(p, me, base) {
+  const showKey = me.requireKey || p.id !== 'local';
+  const domains = p.allowedOrigins === '*' ? '' : p.allowedOrigins.join(', ');
+  return h('div', { class: 'project' },
+    h('div', { class: 'row' }, h('b', {}, p.name), h('span', { class: 'meta' }, `mode: ${p.mode || 'chosen by the app'} · limit: ${p.monthlyLimit ?? 'server default'}`)),
+    h('dl', { class: 'facts' },
+      h('dt', {}, 'Sends from'), h('dd', {}, originsText(p.allowedOrigins)),
+      h('dt', {}, 'Project key'), h('dd', { class: 'mono' }, p.key),
+      p.secret && me.role === 'admin' && [h('dt', {}, 'Secret'), h('dd', { class: 'mono' }, p.secret)],
+      p.inviteToken && [h('dt', {}, 'Invite link'), h('dd', { class: 'mono' }, `https://your-app.example/?redlinez=${p.inviteToken}`)]),
+    h('p', { class: 'meta' }, 'In your app (.env.local):'),
+    h('pre', {}, envLines(base, p, showKey)),
+    me.role !== 'project' && h('form', { class: 'row', onsubmit: async (e) => {
       e.preventDefault();
       const f = new FormData(e.target);
       try {
-        await api('/api/projects', { method: 'POST', body: { name: f.get('name'), mode: f.get('mode') || null } });
+        await api(`/api/projects/${p.id}`, { method: 'PATCH', body: { domains: String(f.get('domains')).split(/[\s,]+/).filter(Boolean), mode: f.get('mode') || null } });
         openSetup();
       } catch (err) { alert(err.message); }
     } },
-      h('input', { name: 'name', placeholder: 'New project name', required: true, 'aria-label': 'New project name' }),
-      h('select', { name: 'mode', 'aria-label': 'Mode' },
-        h('option', { value: '' }, 'Mode: chosen by the app'), h('option', { value: 'team' }, 'team'), h('option', { value: 'public' }, 'public (needs approval)'), h('option', { value: 'off' }, 'off')),
-      h('button', { class: 'btn', type: 'submit' }, 'Create project')),
+      h('input', { name: 'domains', value: domains, placeholder: 'example.com, http://localhost:3000', 'aria-label': `Domains for ${p.name}`, style: 'flex:1' }),
+      h('select', { name: 'mode', 'aria-label': 'Mode' }, ['', 'team', 'public', 'off'].map((v) => h('option', { value: v, selected: (p.mode || '') === v }, v || 'mode: chosen by the app'))),
+      h('button', { class: 'btn small', type: 'submit' }, 'Save'),
+      h('button', { class: 'btn small danger', type: 'button', onclick: async () => {
+        if (!confirm(`Delete ${p.name} and all its feedback? This cannot be undone.`)) return;
+        await api(`/api/projects/${p.id}`, { method: 'DELETE' });
+        openSetup();
+      } }, 'Delete')));
+}
+
+async function openSetup(newKey) {
+  const me = state.me;
+  const dlg = $('setup');
+  const base = me.baseUrl || location.origin;
+  const projects = me.role === 'project' ? [me.project] : (await api('/api/projects')).projects;
+  const tokenHint = me.open ? '' : me.role === 'user' ? ` --header "Authorization: Bearer ${newKey || '<your API key>'}"` : ' --header "Authorization: Bearer <admin token or project secret>"';
+  const body = h('div', { class: 'setup-in' },
+    h('div', { class: 'setup-head' }, h('h1', {}, me.user ? `Setup · ${me.user.email}` : 'Setup'), h('button', { class: 'btn small', type: 'button', onclick: () => dlg.close() }, 'Close')),
+    h('h2', {}, '1. Add Redlinez to your app'),
+    h('pre', {}, 'npm install redlinez-react-js\nnpx redlinez-react-js init'),
+    h('h2', {}, `2. ${me.role === 'project' ? 'Your website' : 'Your websites'}`),
+    !projects.length && h('p', { class: 'meta' }, 'No websites yet. Add one below: you get a project key for its .env file.'),
+    projects.filter(Boolean).map((p) => websiteCard(p, me, base)),
+    me.role !== 'project' && h('form', { class: 'row', onsubmit: async (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      try {
+        await api('/api/projects', { method: 'POST', body: { name: f.get('name'), domains: String(f.get('domains')).split(/[\s,]+/).filter(Boolean) } });
+        openSetup();
+      } catch (err) { alert(err.message); }
+    } },
+      h('input', { name: 'name', placeholder: 'Website name', required: true, 'aria-label': 'Website name' }),
+      h('input', { name: 'domains', placeholder: 'Domain: example.com', 'aria-label': 'Website domain', style: 'flex:1' }),
+      h('button', { class: 'btn', type: 'submit' }, 'Add website')),
+    h('h2', {}, '3. Connect your agent'),
+    me.role === 'user' && h('div', { class: 'project' },
+      newKey
+        ? h('p', {}, h('b', {}, 'Your new API key. Copy it now, it is not shown again:'), h('pre', {}, newKey))
+        : h('p', { class: 'meta' }, `API key: ••••${me.user.apiKeyHint || ''}. It lets an agent read the feedback of your websites only.`),
+      h('button', { class: 'btn small', type: 'button', onclick: async () => {
+        if (!newKey && !confirm('Make a new API key? The current one stops working.')) return;
+        const r = await api('/api/me/api-key', { method: 'POST' });
+        openSetup(r.apiKey);
+      } }, newKey ? 'Make another' : 'Make a new API key')),
+    h('pre', {}, `claude mcp add --transport http redlinez-server ${base}/mcp${tokenHint}`),
     !me.open && h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', onclick: async () => { await api('/api/logout', { method: 'POST' }); location.reload(); } }, 'Sign out')));
   dlg.replaceChildren(body);
   if (!dlg.open) dlg.showModal();
@@ -250,10 +282,14 @@ async function boot() {
   try { state.me = await api('/api/me'); } catch (e) {
     if (e.status !== 401) { document.body.append(h('p', { class: 'empty' }, e.message)); return; }
     $('login').hidden = false;
-    $('token').focus();
+    const server = await api('/api/server').catch(() => ({}));
+    if (server.signup === 'open') $('signup-link').hidden = false;
+    $('email').focus();
     return;
   }
   $('app').hidden = false;
+  const newKey = sessionStorage.getItem('redlinez_new_key');
+  if (newKey) { sessionStorage.removeItem('redlinez_new_key'); openSetup(newKey); }
   await loadList();
   if (!state.selected && state.requests[0]) state.selected = state.requests[0].id;
   renderList();
@@ -261,9 +297,24 @@ async function boot() {
   live();
 }
 
+let signingUp = false;
 $('login').addEventListener('submit', async (e) => {
   e.preventDefault();
-  try { await api('/api/login', { method: 'POST', body: { token: $('token').value } }); location.reload(); } catch (err) { $('login-error').textContent = err.message; }
+  const token = $('token').value.trim();
+  try {
+    if (token) await api('/api/login', { method: 'POST', body: { token } });
+    else if (signingUp) {
+      const r = await api('/api/signup', { method: 'POST', body: { email: $('email').value, password: $('password').value, name: $('name').value } });
+      sessionStorage.setItem('redlinez_new_key', r.apiKey);
+    } else await api('/api/login', { method: 'POST', body: { email: $('email').value, password: $('password').value } });
+    location.reload();
+  } catch (err) { $('login-error').textContent = err.message; }
+});
+$('signup-link').addEventListener('click', () => {
+  signingUp = !signingUp;
+  $('name').hidden = !signingUp;
+  $('login-submit').textContent = signingUp ? 'Create account' : 'Sign in';
+  $('signup-link').textContent = signingUp ? 'I have an account' : 'Create an account';
 });
 $('filter').addEventListener('change', (e) => { state.filter = e.target.value; loadList(); });
 $('setup-btn').addEventListener('click', () => (state.me ? openSetup().catch((e) => alert(e.message)) : $('token').focus()));

@@ -100,3 +100,7 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
   .filter { font-size: 0; }
   .filter select { font-size: 13px; }
 }
+.linkish { background: none; border: 0; color: var(--accent-ink); cursor: pointer; font: inherit; text-decoration: underline; }
+.login details { text-align: left; color: var(--muted); }
+.login details input { width: 100%; margin-top: 8px; }
+.project .row { justify-content: space-between; }

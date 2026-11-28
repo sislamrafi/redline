@@ -84,7 +84,8 @@ A project has two values:
 | Secret (`rlz_sk_…`) | Kept private: dashboard login, MCP header | Reading and changing that project's marks |
 
 ```bash
-npx redlinez-server project add "My app" --mode public --limit 100 --origins https://myapp.com
+npx redlinez-server user add ada@example.com --name Ada
+npx redlinez-server project add "My app" --owner ada@example.com --domain myapp.com --mode public --limit 100
 npx redlinez-server project list
 ```
 
@@ -94,6 +95,8 @@ npx redlinez-server project list
 | `--limit` | Feedback requests per calendar month |
 | `--origins` | Comma-separated list of sites allowed to send with this key |
 | `--invite` | Team mode: the token people need in `?redlinez=<token>` |
+| `--owner` | The account that owns it (`user add` creates accounts) |
+| `--domain` | Its domains, comma-separated (`ledgerly.com,http://localhost:3000`) |
 
 Projects can also be created in the dashboard under **Setup** when signed in with the admin token.
 
@@ -102,6 +105,50 @@ approves it in the dashboard. The text comes from unknown visitors, so read it b
 
 **Limits.** When a project passes its monthly limit, the server keeps accepting feedback for a short grace
 amount (10%, at least 5 requests) and tells the SDK the limit was reached. After that it answers `402`.
+
+## Accounts, websites and API keys
+
+A hosted server can serve many people. Each **account** owns its **websites**, and its **API key** lets an agent see
+the feedback of those websites only.
+
+1. **Create an account.** Either the server owner runs `npx redlinez-server user add ada@example.com` (prints a password and the API key),
+   or, with `REDLINEZ_SIGNUP=open`, people sign up on the dashboard themselves.
+2. **Add a website** on the dashboard (**Setup → Add website**) with its domain, for example `ledgerly.com`.
+   That allows `https://ledgerly.com` and `https://www.ledgerly.com`; add `http://localhost:3000` for local testing.
+   The dashboard shows the lines for the app's `.env.local`:
+
+   ```bash
+   NEXT_PUBLIC_REDLINEZ_SERVER_URL=https://feedback.example.com
+   NEXT_PUBLIC_REDLINEZ_PROJECT_KEY=rlz_pk_…
+   ```
+
+   Only pages on those domains can send with that key.
+3. **Connect the agent** with the account's API key. It sees every website of that account and nothing else:
+
+   ```bash
+   claude mcp add --transport http redlinez-server https://feedback.example.com/mcp --header "Authorization: Bearer rlz_uk_…"
+   ```
+
+| Credential | Looks like | Can |
+| --- | --- | --- |
+| Project key | `rlz_pk_…` | Send feedback for one website. Public: it goes in the app |
+| Account API key | `rlz_uk_…` | Read and update the feedback of all the account's websites (MCP, API). Shown once; make a new one on the dashboard |
+| Project secret | `rlz_sk_…` | Read and update one website's feedback |
+| Admin token | `REDLINEZ_ADMIN_TOKEN` | Everything, on every account |
+
+Passwords are stored as scrypt hashes, API keys and sessions as SHA-256 hashes.
+
+## History for the people who sent feedback
+
+The SDK's history panel uses these endpoints, authenticated by the browser's random reporter token
+(`X-Redlinez-Reporter`) and the project key. A person sees only what their browser sent, plus, when the app signs
+their user id (`X-Redlinez-User` and `X-Redlinez-Signature`), what they sent from other devices.
+
+| Request | Purpose |
+| --- | --- |
+| `GET /api/my-requests` | Their submissions: statuses, agent notes, timeline. No IP addresses or other people's data |
+| `GET /api/my-requests/:id/annotated` | The screenshot with the marks |
+| `PATCH /api/my-requests/:id` | `{ marks: [{ n, status: "done" }] }` to confirm a fix, or `"open"` with `feedback` to reopen. Nothing else |
 
 ## Environment variables
 
@@ -119,6 +166,7 @@ amount (10%, at least 5 requests) and tells the SDK the limit was reached. After
 | `REDLINEZ_MAX_BODY_BYTES` | 25 MB | Largest submission accepted |
 | `REDLINEZ_TRUST_PROXY` | off | Read the client IP from `X-Forwarded-For` |
 | `REDLINEZ_PUBLIC_URL` | | The URL people use, shown in the dashboard and to agents |
+| `REDLINEZ_SIGNUP` | `closed` | `open` lets anyone create an account on the dashboard (a free tier) |
 
 ## HTTP API
 
@@ -149,7 +197,8 @@ For the dashboard and your own tools (token required when one is set):
 
 Three tables in `redlinez.db`:
 
-- `projects`: name, key, secret, mode, limits.
+- `users` and `sessions`: accounts (email, scrypt password hash, API key hash) and dashboard sign-ins.
+- `projects`: websites: name, owner, key, secret, allowed origins, mode, limits.
 - `requests`: one row per submission: status, page URL, reporter id, name and IP, `screenshot_path`, `annotated_path`, and a JSON column for the rest.
 - `marks`: one row per mark: comment, status, selector, component, text, rectangle, `crop_path`, agent note.
 
@@ -172,8 +221,8 @@ Starts the server on a temporary folder, sends feedback the way the SDK does, an
 
 ## Not built yet
 
-Accounts and sign-up, billing, team members, and Postgres or bucket storage. They are planned for the hosted
-service at [redlinez.dev](https://redlinez.dev).
+Billing and plans, several people sharing one account, password reset by email, and Postgres or bucket storage.
+They are planned for the hosted service at [redlinez.dev](https://redlinez.dev).
 
 ## License
 

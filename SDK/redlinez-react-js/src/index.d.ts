@@ -15,6 +15,6 @@ export default Redlinez;
 export function resolveRedlinezConfig(props?: RedlinezProps): RedlinezOptions;
 
 /** Open or close the overlay from your own UI. No-ops while feedback is off. */
-export const redlinez: { open(): void; close(): void; readonly available: boolean };
+export const redlinez: { open(): void; close(): void; history(): void; readonly available: boolean };
 
 export type { RedlinezUser as User };

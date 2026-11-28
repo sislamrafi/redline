@@ -89,7 +89,9 @@ The app includes the MCP server: open **Connect an agent** from the menu-bar / t
 
 Feedback from inside your own web app. `redlinez-react-js` adds an in-page overlay: click the floating button (drag it anywhere if it is in the way) or press
 **Alt+Shift+R**. Select elements, drag boxes, draw freehand, add arrows and text, hide anything private, comment on each mark and send.
-If the server is offline, submissions wait in the browser and are sent automatically when it is back. `redlinez-server` receives the marks,
+If the server is offline, submissions wait in the browser and are sent automatically when it is back.
+The toolbar's **History** shows what happened to each piece of feedback, and lets the person confirm a fix or reopen it.
+On a shared server, each account adds its websites (domain → project key for `.env`) and gets an API key that lets its agent see only its own feedback. `redlinez-server` receives the marks,
 shows them in a live dashboard and serves them to your agent over MCP.
 
 Each mark captures: CSS selector, visible text, React component name, bounding rect, page URL, viewport,

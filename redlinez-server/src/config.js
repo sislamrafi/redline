@@ -30,6 +30,8 @@ export function loadConfig(env = process.env, overrides = {}) {
     // Default monthly mark-request limit per project (0 = unlimited). A project can override it.
     monthlyLimit: num(env.REDLINEZ_MONTHLY_LIMIT, 0),
     publicUrl: (env.REDLINEZ_PUBLIC_URL || '').replace(/\/+$/, ''),
+    // 'open' lets anyone create an account on the dashboard (a hosted free tier); 'closed' = accounts only via the CLI or the admin.
+    signup: env.REDLINEZ_SIGNUP === 'open' ? 'open' : 'closed',
     ...overrides,
   };
   cfg.isLoopback = LOOPBACK.has(cfg.host);

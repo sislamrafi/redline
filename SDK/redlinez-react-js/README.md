@@ -162,6 +162,25 @@ A small floating **Redline** button sits in the bottom corner of every page.
 Every mark gets a number and a comment. `Ctrl/⌘+Z` undoes the last mark, `Esc` leaves.
 The toolbar can be dragged by its grip (⋮⋮) on the left, or moved with the arrow keys while the grip has focus.
 
+## History: what happened to my feedback
+
+The clock button on the toolbar (or `Y`) opens **Your feedback**: everything this browser sent, newest first.
+
+- The status of each submission and each mark: open, agent working, fixed (please check), done, won't fix.
+- What the agent did, in its own words, and a short timeline: sent, picked up by an agent, fixed, confirmed.
+- **Confirm fixed** or **Not fixed yet** (with a note the agent will see) for marks waiting for confirmation, and **Reopen** for done ones.
+- The screenshot with the marks, on request.
+- Anything still **waiting to send** because the server was offline.
+
+When the server is reachable the list is loaded from it and refreshed every 15 seconds while the panel is open.
+When it is not, the last list (text only, no screenshots) is shown from the browser's storage, with a notice.
+
+**Privacy.** Each browser has a random secret (in `localStorage`) that is sent with its submissions; only that secret
+can read them back, so visitors never see each other's feedback. Pass `user` and `userSignature` and a signed-in person
+also sees what they sent from other devices.
+
+Open it from your own UI with `redlinez.history()`.
+
 ## When the server is offline
 
 Every submission is saved in the browser (IndexedDB) **before** it is sent, and removed only after the server confirms it.

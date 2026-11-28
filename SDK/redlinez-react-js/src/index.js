@@ -77,6 +77,8 @@ export function Redlinez(props) {
 export const redlinez = {
   open: () => (typeof window !== 'undefined' ? window.__redlinez?.open() : undefined),
   close: () => (typeof window !== 'undefined' ? window.__redlinez?.close() : undefined),
+  /** Open marking mode with the person's feedback history showing. */
+  history: () => (typeof window !== 'undefined' ? window.__redlinez?.history() : undefined),
   get available() { return typeof window !== 'undefined' && Boolean(window.__redlinez); },
 };
 

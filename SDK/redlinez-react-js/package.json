@@ -1,6 +1,6 @@
 {
   "name": "redlinez-react-js",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "In-app visual feedback for React and Next.js: people mark elements on the live page, and the marks go to a Redlinez server where AI agents can fix them.",
   "type": "module",
   "main": "./src/index.js",

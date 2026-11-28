@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { loadConfig, assertSafe } from './config.js';
 import { Store, HttpError, MODES, MIME_BY_EXT, CLIENT_ID } from './store.js';
+import { verifyUserSignature } from './identity.js';
 import { buildMcpServer, VERSION } from './mcp.js';
 
 export { loadConfig, Store, VERSION };
@@ -23,8 +24,8 @@ const STATIC = {
 const COOKIE = 'redlinez_token';
 const CORS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, X-Redlinez-Key, Idempotency-Key',
+  'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, X-Redlinez-Key, Idempotency-Key, X-Redlinez-Reporter, X-Redlinez-User, X-Redlinez-Signature',
   'Access-Control-Max-Age': '86400',
 };
 
@@ -68,17 +69,23 @@ export function createApp(overrides = {}, env = process.env) {
     return i < 0 ? [c.trim(), ''] : [c.slice(0, i).trim(), decodeURIComponent(c.slice(i + 1).trim())];
   }));
 
-  // Who is calling? { role: 'admin' } sees every project, { role: 'project', project } sees one.
+  // Who is calling?
+  //   { role: 'admin' }                        every project (the admin token, or an open local server)
+  //   { role: 'user', user, projectIds }       the websites this account owns (dashboard session or API key)
+  //   { role: 'project', project, projectIds } one website (its secret)
   function authOf(req, url) {
     if (config.open) return { role: 'admin', open: true };
     const bearer = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || '')?.[1];
     const tok = bearer || cookies(req)[COOKIE] || (url.pathname === '/mcp' ? url.searchParams.get('token') : null);
     if (!tok) return null;
     if (safeEqual(tok, config.adminToken)) return { role: 'admin' };
+    const user = store.getSessionUser(tok) || store.getUserByApiKey(tok);
+    if (user) return { role: 'user', user, projectIds: store.listProjects({ ownerId: user.id }).map((p) => p.id) };
     const project = store.getProjectBySecret(tok);
-    return project ? { role: 'project', project } : null;
+    return project ? { role: 'project', project, projectIds: [project.id] } : null;
   }
-  const canSee = (auth, r) => r && (auth.role === 'admin' || r.projectId === auth.project.id);
+  const canSee = (auth, r) => Boolean(r) && (auth.role === 'admin' || auth.projectIds.includes(r.projectId));
+  const canManage = (auth, p) => Boolean(p) && (auth.role === 'admin' || (auth.role === 'user' && p.ownerId === auth.user.id));
 
   function clientIp(req) {
     const fwd = config.trustProxy ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '';
@@ -114,7 +121,7 @@ export function createApp(overrides = {}, env = process.env) {
     const origin = req.headers.origin;
     if (!origin || !project.allowedOrigins.includes(origin)) throw new HttpError(403, `Origin ${origin || '(none)'} is not allowed for this project`);
   }
-  const publicProject = (p) => ({ id: p.id, name: p.name, key: p.key, mode: p.mode, allowedOrigins: p.allowedOrigins, monthlyLimit: p.monthlyLimit, createdAt: p.createdAt, hasInvite: Boolean(p.inviteToken) });
+  const publicProject = (p) => ({ id: p.id, name: p.name, key: p.key, mode: p.mode, allowedOrigins: p.allowedOrigins, monthlyLimit: p.monthlyLimit, createdAt: p.createdAt, hasInvite: Boolean(p.inviteToken), ownerId: p.ownerId });
 
   // ---------- public endpoints (called by the SDK from any page) ----------
   function getConfig(req, res, url) {
@@ -152,7 +159,7 @@ export function createApp(overrides = {}, env = process.env) {
     }
     let r;
     try {
-      r = store.createRequest(project, body, { ip: storedIp(ip, project), userAgent: req.headers['user-agent'], mode, clientId: clientId || undefined });
+      r = store.createRequest(project, body, { ip: storedIp(ip, project), userAgent: req.headers['user-agent'], mode, clientId: clientId || undefined, reporterToken: reporterTokenOf(req, body) });
     } catch (e) {
       // Two copies of the same submission arrived at once: the other one won.
       const won = /UNIQUE/i.test(e.message) && store.findByClientId(project.id, clientId);
@@ -162,20 +169,85 @@ export function createApp(overrides = {}, env = process.env) {
     ack(r, 201, { notice });
   }
 
+  // ---------- the reporter's own history (called by the SDK from the page) ----------
+  // A browser proves which submissions are its own with the random reporter token it sent them with.
+  // A signed-in person whose id is signed by the app's backend also sees theirs from other devices.
+  function reporterTokenOf(req, body) {
+    const t = String(req.headers['x-redlinez-reporter'] || body?.reporter?.token || '');
+    return /^[\w-]{16,100}$/.test(t) ? t : undefined;
+  }
+  function reporterOf(req, project) {
+    const reporterToken = reporterTokenOf(req);
+    const uid = String(req.headers['x-redlinez-user'] || '');
+    const userId = uid && verifyUserSignature(project.secret, uid, req.headers['x-redlinez-signature']) ? uid : undefined;
+    if (!reporterToken && !userId) throw new HttpError(401, 'X-Redlinez-Reporter is required');
+    return { reporterToken, userId };
+  }
+  // What a reporter may see of their own submission: no IP, no other people's data, no internal paths.
+  const forReporter = (r) => ({
+    id: r.id, createdAt: r.createdAt, updatedAt: r.updatedAt, status: r.status, approved: r.approved, title: r.title, note: r.note,
+    page: { url: r.page?.url, title: r.page?.title }, hasImage: Boolean(r.image?.annotated || r.image?.screenshot), agentSeenAt: r.agentSeenAt,
+    resolutionNote: r.resolutionNote,
+    marks: r.marks.map((m) => ({ n: m.n, type: m.type, status: m.status, comment: m.comment, label: m.label, agentNote: m.agentNote, userFeedback: m.userFeedback,
+      target: { component: m.target?.component, tag: m.target?.tag, text: m.target?.text } })),
+    history: (r.history || []).map((h) => ({ at: h.at, by: h.by, event: h.event, status: h.status, note: h.by === 'agent' ? h.note : undefined })),
+  });
+  async function myRequests(req, res, url) {
+    const project = projectFor(req, url);
+    checkOrigin(req, project);
+    rateLimit(`history|${project.id}|${clientIp(req)}`);
+    const who = reporterOf(req, project);
+    const p = url.pathname;
+    if (p === '/api/my-requests' && req.method === 'GET') {
+      return send(res, 200, { requests: store.listForReporter(project.id, who).map(forReporter) }, CORS);
+    }
+    const m = /^\/api\/my-requests\/([\w-]+)(\/annotated)?$/.exec(p);
+    const r = m && store.ownsRequest(m[1], project.id, who);
+    if (!r) throw new HttpError(404, 'Not found');
+    if (m[2] && req.method === 'GET') {
+      const abs = store.imagePath(r.image?.annotated) || store.imagePath(r.image?.screenshot);
+      if (!abs) throw new HttpError(404, 'No screenshot');
+      res.writeHead(200, { ...CORS, 'Content-Type': MIME_BY_EXT[path.extname(abs).slice(1)] || 'image/png', 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+      return fs.createReadStream(abs).pipe(res);
+    }
+    if (!m[2] && req.method === 'PATCH') {
+      // The reporter can confirm a fix or reopen it with a note; nothing else.
+      const body = await readBody(req);
+      const marks = (Array.isArray(body.marks) ? body.marks : []).slice(0, 50).map((x) => ({
+        n: Number(x?.n), status: x?.status, feedback: typeof x?.feedback === 'string' ? x.feedback.slice(0, 2000) : undefined,
+      }));
+      for (const x of marks) {
+        const mark = r.marks.find((y) => y.n === x.n);
+        if (!mark) throw new HttpError(400, `No mark #${x.n}`);
+        if (x.status === 'done' && !['review', 'partial'].includes(mark.status)) throw new HttpError(400, `Mark #${x.n} is not waiting for confirmation`);
+        if (x.status !== 'done' && x.status !== 'open') throw new HttpError(400, 'Only "done" (confirm) and "open" (reopen) are allowed');
+      }
+      if (!marks.length) throw new HttpError(400, 'Nothing to change');
+      const out = store.updateStatus(r.id, { marks, by: 'reporter' });
+      return send(res, 200, { request: forReporter(out) }, CORS);
+    }
+    throw new HttpError(405, 'Method not allowed');
+  }
+
   // ---------- dashboard / read API ----------
   async function api(req, res, url, auth) {
     const p = url.pathname;
     const m = req.method;
     if (p === '/api/me' && m === 'GET') {
       return send(res, 200, {
-        role: auth.role, open: Boolean(auth.open), version: VERSION, baseUrl: config.baseUrl,
-        project: auth.project ? publicProject(auth.project) : null, requireKey: config.requireKey,
+        role: auth.role, open: Boolean(auth.open), version: VERSION, baseUrl: config.baseUrl, requireKey: config.requireKey,
+        project: auth.project ? publicProject(auth.project) : null, user: auth.user || null,
       });
+    }
+    if (p === '/api/me/api-key' && m === 'POST') {
+      if (auth.role !== 'user') throw new HttpError(403, 'Only an account has an API key');
+      return send(res, 200, { apiKey: store.rotateApiKey(auth.user.id), note: 'Shown once. The previous key stops working now.' });
     }
     if (p === '/api/requests' && m === 'GET') {
       const approved = url.searchParams.get('approved');
       const rs = store.listRequests({
-        projectId: auth.role === 'project' ? auth.project.id : url.searchParams.get('project') || undefined,
+        projectIds: auth.role === 'admin' ? undefined : auth.projectIds,
+        projectId: url.searchParams.get('project') || undefined,
         status: url.searchParams.get('status') || 'all',
         approved: approved === null ? undefined : approved === '1' || approved === 'true',
       });
@@ -200,12 +272,28 @@ export function createApp(overrides = {}, env = process.env) {
     if (p === '/api/events' && m === 'GET') return events(req, res, auth);
 
     if (p.startsWith('/api/projects')) {
-      if (auth.role !== 'admin') throw new HttpError(403, 'Only the admin token can manage projects');
+      if (auth.role === 'project') throw new HttpError(403, 'A project secret cannot manage websites; sign in to your account');
       const full = (pr) => ({ ...publicProject(pr), secret: pr.secret, inviteToken: pr.inviteToken });
-      if (p === '/api/projects' && m === 'GET') return send(res, 200, { projects: store.listProjects().map(full) });
-      if (p === '/api/projects' && m === 'POST') return send(res, 201, { project: full(store.createProject(await readBody(req))) });
+      const pick = (b) => Object.fromEntries(['name', 'mode', 'domains', 'inviteToken', 'monthlyLimit'].filter((k) => k in (b || {})).map((k) => [k, b[k]]));
+      if (p === '/api/projects' && m === 'GET') {
+        return send(res, 200, { projects: store.listProjects(auth.role === 'user' ? { ownerId: auth.user.id } : {}).map(full) });
+      }
+      if (p === '/api/projects' && m === 'POST') {
+        const body = await readBody(req);
+        // Limits are the server owner's business: an account cannot raise its own.
+        const fields = pick(body);
+        if (auth.role === 'user') delete fields.monthlyLimit;
+        return send(res, 201, { project: full(store.createProject({ ...fields, ownerId: auth.role === 'user' ? auth.user.id : body.ownerId || null })) });
+      }
       const pid = /^\/api\/projects\/([\w-]+)$/.exec(p);
-      if (pid && m === 'PATCH') return send(res, 200, { project: full(store.updateProject(pid[1], await readBody(req))) });
+      const pr = pid && store.getProject(pid[1]);
+      if (pid && !canManage(auth, pr)) throw new HttpError(404, 'No such website');
+      if (pid && m === 'PATCH') {
+        const fields = pick(await readBody(req));
+        if (auth.role === 'user') delete fields.monthlyLimit;
+        return send(res, 200, { project: full(store.updateProject(pr.id, fields)) });
+      }
+      if (pid && m === 'DELETE') { store.deleteProject(pr.id); return send(res, 200, { deleted: pr.id }); }
     }
     throw new HttpError(404, 'Not found');
   }
@@ -214,7 +302,7 @@ export function createApp(overrides = {}, env = process.env) {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.write(': connected\n\n');
     const onChange = (e) => {
-      if (auth.role === 'project' && e.projectId !== auth.project.id) return;
+      if (auth.role !== 'admin' && !auth.projectIds.includes(e.projectId)) return;
       res.write(`data: ${JSON.stringify(e)}\n\n`);
     };
     const beat = setInterval(() => res.write(': ping\n\n'), 25_000);
@@ -251,7 +339,7 @@ export function createApp(overrides = {}, env = process.env) {
       const host = String(req.headers.host || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
       if (!['localhost', '127.0.0.1', '::1'].includes(host)) throw new HttpError(403, 'Bad Host header');
     }
-    const isPublic = p === '/api/config' || (p === '/api/requests' && (req.method === 'POST' || req.method === 'OPTIONS'));
+    const isPublic = p === '/api/config' || (p === '/api/requests' && (req.method === 'POST' || req.method === 'OPTIONS')) || p.startsWith('/api/my-requests');
     if (req.method === 'OPTIONS') {
       if (isPublic) { res.writeHead(204, CORS); return res.end(); }
       throw new HttpError(403, 'Cross-origin requests are not allowed here');
@@ -259,6 +347,7 @@ export function createApp(overrides = {}, env = process.env) {
     if (p === '/health') return send(res, 200, { ok: true, name: 'redlinez-server', version: VERSION });
     if (p === '/api/config' && req.method === 'GET') return getConfig(req, res, url);
     if (p === '/api/requests' && req.method === 'POST') return ingest(req, res, url);
+    if (p.startsWith('/api/my-requests')) return myRequests(req, res, url);
 
     if (STATIC[p] && req.method === 'GET') {
       const [name, type] = STATIC[p];
@@ -268,15 +357,34 @@ export function createApp(overrides = {}, env = process.env) {
       });
       return fs.createReadStream(path.join(PUBLIC_DIR, name)).pipe(res);
     }
+    const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+    const setCookie = (v, age) => ({ 'Set-Cookie': `${COOKIE}=${encodeURIComponent(v)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${secure}` });
     if (p === '/api/login' && req.method === 'POST') {
-      const { token } = await readBody(req);
-      const ok = config.open || (token && (safeEqual(token, config.adminToken) || store.getProjectBySecret(String(token))));
+      rateLimit(`login|${clientIp(req)}`);
+      const body = await readBody(req);
+      if (body.email !== undefined) {
+        const user = store.checkPassword(body.email, body.password);
+        if (!user) throw new HttpError(401, 'Wrong email or password');
+        return send(res, 200, { ok: true, user }, setCookie(store.createSession(user.id), 2592000));
+      }
+      const tok = body.token;
+      const ok = config.open || (tok && (safeEqual(tok, config.adminToken) || store.getProjectBySecret(String(tok)) || store.getUserByApiKey(String(tok))));
       if (!ok) throw new HttpError(401, 'Wrong token');
-      const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
-      return send(res, 200, { ok: true }, { 'Set-Cookie': `${COOKIE}=${encodeURIComponent(token || '')}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${secure}` });
+      return send(res, 200, { ok: true }, setCookie(tok || '', 2592000));
+    }
+    if (p === '/api/signup' && req.method === 'POST') {
+      if (config.signup !== 'open') throw new HttpError(403, 'Sign-up is closed on this server. Ask its owner for an account.');
+      rateLimit(`signup|${clientIp(req)}`);
+      const body = await readBody(req);
+      const { user, apiKey } = store.createUser({ email: body.email, name: body.name, password: body.password });
+      return send(res, 201, { ok: true, user, apiKey }, setCookie(store.createSession(user.id), 2592000));
     }
     if (p === '/api/logout' && req.method === 'POST') {
-      return send(res, 200, { ok: true }, { 'Set-Cookie': `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0` });
+      store.deleteSession(cookies(req)[COOKIE]);
+      return send(res, 200, { ok: true }, setCookie('', 0));
+    }
+    if (p === '/api/server' && req.method === 'GET') {
+      return send(res, 200, { name: 'redlinez-server', version: VERSION, signup: config.signup, open: config.open });
     }
 
     const auth = authOf(req, url);
@@ -292,7 +400,7 @@ export function createApp(overrides = {}, env = process.env) {
       const status = e instanceof HttpError ? e.status : 500;
       if (status === 500) console.error('[redlinez-server]', e);
       if (res.headersSent) return res.end();
-      const cors = req.url.startsWith('/api/config') || (req.url.startsWith('/api/requests') && req.method === 'POST') ? CORS : {};
+      const cors = req.url.startsWith('/api/config') || req.url.startsWith('/api/my-requests') || (req.url.startsWith('/api/requests') && req.method === 'POST') ? CORS : {};
       send(res, status, { error: status === 500 ? 'Internal error' : e.message }, { ...cors, ...(e.extra?.headers || {}) });
     });
   });

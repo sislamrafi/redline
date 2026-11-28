@@ -12,6 +12,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
+import { verifyUserSignature } from './identity.js';
 
 export const STATUSES = ['open', 'in_progress', 'partial', 'review', 'done', 'wontfix'];
 export const STATUS_LABEL = {
@@ -33,6 +34,20 @@ CREATE TABLE IF NOT EXISTS projects (
   allowed_origins TEXT NOT NULL DEFAULT '*',   -- '*' or a JSON array of origins
   monthly_limit INTEGER,             -- NULL = server default
   created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL DEFAULT '',
+  password_hash TEXT NOT NULL,       -- scrypt
+  api_key_hash TEXT UNIQUE,          -- sha256 of the user's API key (the key itself is shown once)
+  api_key_hint TEXT,                 -- last characters, to recognise it
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,       -- sha256 of the dashboard session cookie
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS requests (
   id TEXT PRIMARY KEY,
@@ -82,6 +97,45 @@ export const MIME_BY_EXT = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/w
 const now = () => new Date().toISOString();
 const token = (prefix, bytes = 18) => `${prefix}_${crypto.randomBytes(bytes).toString('base64url')}`;
 const parse = (s, fallback) => { try { return JSON.parse(s); } catch { return fallback; } };
+export const sha256 = (v) => crypto.createHash('sha256').update(String(v)).digest('hex');
+const normEmail = (e) => String(e || '').trim().toLowerCase();
+
+// scrypt with a per-password salt: "scrypt$<salt hex>$<hash hex>".
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16);
+  return `scrypt$${salt.toString('hex')}$${crypto.scryptSync(password, salt, 32).toString('hex')}`;
+}
+function verifyPassword(password, stored) {
+  const [kind, salt, hash] = String(stored).split('$');
+  if (kind !== 'scrypt' || !salt || !hash) return false;
+  const got = crypto.scryptSync(password, Buffer.from(salt, 'hex'), 32);
+  const want = Buffer.from(hash, 'hex');
+  return got.length === want.length && crypto.timingSafeEqual(got, want);
+}
+const DUMMY_HASH = hashPassword(crypto.randomBytes(12).toString('hex'));
+
+/**
+ * Website domains → the origins allowed to send with a project's key.
+ * "example.com" allows https://example.com and https://www.example.com.
+ * A full origin ("http://localhost:3000") is taken as is. An empty list means any origin.
+ */
+export function originsForDomains(domains) {
+  const list = (Array.isArray(domains) ? domains : String(domains || '').split(/[\s,]+/)).map((d) => String(d).trim()).filter(Boolean);
+  if (!list.length) return '*';
+  const out = new Set();
+  for (const d of list.slice(0, 20)) {
+    if (/^https?:\/\//i.test(d)) {
+      try { out.add(new URL(d).origin); } catch { throw new HttpError(400, `Not a valid origin: ${d}`); }
+      continue;
+    }
+    const host = d.replace(/\/.*$/, '').toLowerCase();
+    if (!/^[a-z0-9.-]+(:\d+)?$/.test(host) || !host.includes('.') && !host.startsWith('localhost')) throw new HttpError(400, `Not a valid domain: ${d}`);
+    if (host.startsWith('localhost')) { out.add(`http://${host}`); continue; }
+    out.add(`https://${host}`);
+    if (!host.startsWith('www.')) out.add(`https://www.${host}`);
+  }
+  return [...out];
+}
 
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : v == null ? '' : String(v).slice(0, max));
 const optStr = (v, max) => (v == null || v === '' ? undefined : str(v, max));
@@ -152,6 +206,11 @@ export class Store {
       this.db.exec('ALTER TABLE requests ADD COLUMN client_id TEXT');
     }
     this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS requests_client ON requests(project_id, client_id) WHERE client_id IS NOT NULL');
+    // 0.3: websites belong to a user; submissions remember which browser sent them (a hash of its reporter token).
+    if (!this.db.prepare('PRAGMA table_info(projects)').all().some((c) => c.name === 'owner_id')) this.db.exec('ALTER TABLE projects ADD COLUMN owner_id TEXT');
+    if (!this.db.prepare('PRAGMA table_info(requests)').all().some((c) => c.name === 'reporter_token')) this.db.exec('ALTER TABLE requests ADD COLUMN reporter_token TEXT');
+    this.db.exec('CREATE INDEX IF NOT EXISTS requests_reporter ON requests(project_id, reporter_token)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS projects_owner ON projects(owner_id)');
     this.events = new EventEmitter();
     this.events.setMaxListeners(0);
   }
@@ -166,24 +225,30 @@ export class Store {
       id: row.id, name: row.name, key: row.key, secret: row.secret, mode: row.mode || null,
       inviteToken: row.invite_token || null,
       allowedOrigins: row.allowed_origins === '*' ? '*' : parse(row.allowed_origins, '*'),
-      monthlyLimit: row.monthly_limit, createdAt: row.created_at,
+      monthlyLimit: row.monthly_limit, createdAt: row.created_at, ownerId: row.owner_id || null,
     };
   }
-  listProjects() { return this.db.prepare('SELECT * FROM projects ORDER BY created_at').all().map((r) => this.#project(r)); }
+  listProjects({ ownerId } = {}) {
+    const rows = ownerId
+      ? this.db.prepare('SELECT * FROM projects WHERE owner_id = ? ORDER BY created_at').all(ownerId)
+      : this.db.prepare('SELECT * FROM projects ORDER BY created_at').all();
+    return rows.map((r) => this.#project(r));
+  }
   getProject(id) { return this.#project(this.db.prepare('SELECT * FROM projects WHERE id = ?').get(id)); }
   getProjectByKey(key) { return key ? this.#project(this.db.prepare('SELECT * FROM projects WHERE key = ?').get(key)) : null; }
   getProjectBySecret(secret) { return secret ? this.#project(this.db.prepare('SELECT * FROM projects WHERE secret = ?').get(secret)) : null; }
 
-  createProject({ name, mode = null, inviteToken = null, allowedOrigins = '*', monthlyLimit = null, id } = {}) {
+  createProject({ name, mode = null, inviteToken = null, allowedOrigins = '*', domains, monthlyLimit = null, id, ownerId = null } = {}) {
+    if (domains !== undefined) allowedOrigins = originsForDomains(domains);
     name = str(name, 80).trim();
     if (!name) throw new HttpError(400, 'A project needs a name');
     if (mode && ![...MODES, 'off'].includes(mode)) throw new HttpError(400, `Bad mode ${mode}`);
     const p = {
       id: id || token('prj', 6), name, key: token('rlz_pk'), secret: token('rlz_sk', 24), mode,
-      inviteToken: inviteToken || null, allowedOrigins, monthlyLimit, createdAt: now(),
+      inviteToken: inviteToken || null, allowedOrigins, monthlyLimit, createdAt: now(), ownerId,
     };
-    this.db.prepare('INSERT INTO projects (id, name, key, secret, mode, invite_token, allowed_origins, monthly_limit, created_at) VALUES (?,?,?,?,?,?,?,?,?)')
-      .run(p.id, p.name, p.key, p.secret, p.mode, p.inviteToken, p.allowedOrigins === '*' ? '*' : JSON.stringify(p.allowedOrigins), p.monthlyLimit, p.createdAt);
+    this.db.prepare('INSERT INTO projects (id, name, key, secret, mode, invite_token, allowed_origins, monthly_limit, created_at, owner_id) VALUES (?,?,?,?,?,?,?,?,?,?)')
+      .run(p.id, p.name, p.key, p.secret, p.mode, p.inviteToken, p.allowedOrigins === '*' ? '*' : JSON.stringify(p.allowedOrigins), p.monthlyLimit, p.createdAt, p.ownerId);
     return p;
   }
 
@@ -196,12 +261,72 @@ export class Store {
       p.mode = patch.mode || null;
     }
     if ('inviteToken' in patch) p.inviteToken = patch.inviteToken ? str(patch.inviteToken, 200) : null;
-    if ('allowedOrigins' in patch) p.allowedOrigins = Array.isArray(patch.allowedOrigins) && patch.allowedOrigins.length ? strList(patch.allowedOrigins, 50, 300) : '*';
+    if ('domains' in patch) p.allowedOrigins = originsForDomains(patch.domains);
+    else if ('allowedOrigins' in patch) p.allowedOrigins = Array.isArray(patch.allowedOrigins) && patch.allowedOrigins.length ? strList(patch.allowedOrigins, 50, 300) : '*';
     if ('monthlyLimit' in patch) p.monthlyLimit = patch.monthlyLimit == null || patch.monthlyLimit === '' ? null : Math.max(0, Math.floor(finite(patch.monthlyLimit)));
     this.db.prepare('UPDATE projects SET name=?, mode=?, invite_token=?, allowed_origins=?, monthly_limit=? WHERE id=?')
       .run(p.name, p.mode, p.inviteToken, p.allowedOrigins === '*' ? '*' : JSON.stringify(p.allowedOrigins), p.monthlyLimit, id);
     return p;
   }
+
+  deleteProject(id) {
+    const ids = this.db.prepare('SELECT id FROM requests WHERE project_id = ?').all(id).map((r) => r.id);
+    this.db.prepare('DELETE FROM projects WHERE id = ?').run(id);
+    this.db.prepare('DELETE FROM requests WHERE project_id = ?').run(id);
+    for (const rid of ids) fs.rmSync(path.join(this.imagesDir, rid), { recursive: true, force: true });
+  }
+
+  // ---------- users, API keys and dashboard sessions ----------
+  #user(row) {
+    return row ? { id: row.id, email: row.email, name: row.name, apiKeyHint: row.api_key_hint || null, createdAt: row.created_at } : null;
+  }
+  listUsers() { return this.db.prepare('SELECT * FROM users ORDER BY created_at').all().map((r) => this.#user(r)); }
+  getUser(id) { return this.#user(this.db.prepare('SELECT * FROM users WHERE id = ?').get(id)); }
+  getUserByEmail(email) { return this.#user(this.db.prepare('SELECT * FROM users WHERE email = ?').get(normEmail(email))); }
+
+  /** Returns { user, apiKey }. The API key is only ever returned here and by rotateApiKey. */
+  createUser({ email, name = '', password }) {
+    email = normEmail(email);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, 'A valid email address is needed');
+    if (typeof password !== 'string' || password.length < 8) throw new HttpError(400, 'The password must be at least 8 characters');
+    if (this.getUserByEmail(email)) throw new HttpError(409, 'An account with this email already exists');
+    const id = token('usr', 8);
+    const apiKey = token('rlz_uk', 24);
+    this.db.prepare('INSERT INTO users (id, email, name, password_hash, api_key_hash, api_key_hint, created_at) VALUES (?,?,?,?,?,?,?)')
+      .run(id, email, str(name, 80).trim(), hashPassword(password), sha256(apiKey), apiKey.slice(-4), now());
+    return { user: this.getUser(id), apiKey };
+  }
+
+  checkPassword(email, password) {
+    const row = this.db.prepare('SELECT * FROM users WHERE email = ?').get(normEmail(email));
+    // Hash even when there is no such user, so timing does not tell which emails exist.
+    const ok = verifyPassword(String(password || ''), row?.password_hash || DUMMY_HASH);
+    return row && ok ? this.#user(row) : null;
+  }
+
+  rotateApiKey(userId) {
+    const apiKey = token('rlz_uk', 24);
+    this.db.prepare('UPDATE users SET api_key_hash = ?, api_key_hint = ? WHERE id = ?').run(sha256(apiKey), apiKey.slice(-4), userId);
+    return apiKey;
+  }
+  getUserByApiKey(apiKey) {
+    if (!apiKey || !String(apiKey).startsWith('rlz_uk_')) return null;
+    return this.#user(this.db.prepare('SELECT * FROM users WHERE api_key_hash = ?').get(sha256(String(apiKey))));
+  }
+
+  createSession(userId, days = 30) {
+    const t = token('rlz_ss', 24);
+    this.db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?,?,?)')
+      .run(sha256(t), userId, new Date(Date.now() + days * 864e5).toISOString());
+    this.db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now());
+    return t;
+  }
+  getSessionUser(t) {
+    if (!t || !String(t).startsWith('rlz_ss_')) return null;
+    const row = this.db.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?').get(sha256(String(t)), now());
+    return this.#user(row);
+  }
+  deleteSession(t) { if (t) this.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(String(t))); }
 
   // The project used when the SDK sends no key (local development).
   defaultProject() {
@@ -264,15 +389,33 @@ export class Store {
 
   getRequest(id) { return this.#assemble(this.db.prepare('SELECT * FROM requests WHERE id = ?').get(String(id))); }
 
+  /** Requests one browser (reporter token) sent, plus, for a verified signed-in user, theirs from any device. */
+  listForReporter(projectId, { reporterToken, userId, limit = 50 } = {}) {
+    const or = [], args = [projectId];
+    if (reporterToken) { or.push('reporter_token = ?'); args.push(sha256(reporterToken)); }
+    if (userId) { or.push("(reporter_id = ? AND json_extract(data, '$.reporter.verified') = 1)"); args.push(String(userId)); }
+    if (!or.length) return [];
+    const rows = this.db.prepare(`SELECT * FROM requests WHERE project_id = ? AND (${or.join(' OR ')}) ORDER BY created_at DESC LIMIT ?`).all(...args, limit);
+    return rows.map((r) => this.#assemble(r));
+  }
+  ownsRequest(id, projectId, { reporterToken, userId } = {}) {
+    return this.listForReporter(projectId, { reporterToken, userId, limit: 500 }).find((r) => r.id === id) || null;
+  }
+
   findByClientId(projectId, clientId) {
     if (!clientId) return null;
     return this.#assemble(this.db.prepare('SELECT * FROM requests WHERE project_id = ? AND client_id = ?').get(projectId, String(clientId)));
   }
 
   /** status: one status, 'active' or 'all'. approved: true | false | undefined (both). */
-  listRequests({ projectId, status = 'all', approved, limit = 200 } = {}) {
+  listRequests({ projectId, projectIds, status = 'all', approved, limit = 200 } = {}) {
     const where = [], args = [];
     if (projectId) { where.push('project_id = ?'); args.push(projectId); }
+    if (projectIds) {
+      if (!projectIds.length) return [];
+      where.push(`project_id IN (${projectIds.map(() => '?').join(',')})`);
+      args.push(...projectIds);
+    }
     if (approved !== undefined) { where.push('approved = ?'); args.push(approved ? 1 : 0); }
     if (status === 'active') where.push(`status IN (${ACTIVE.map((s) => `'${s}'`).join(',')})`);
     else if (status && status !== 'all') { where.push('status = ?'); args.push(status); }
@@ -332,12 +475,7 @@ export class Store {
     const reporterId = optStr(rep.id, 200);
     // A page can claim any user id. With a signature made by the app's backend
     // (HMAC-SHA256 of the user id with the project secret) the identity is verified.
-    let verified = false;
-    if (reporterId && typeof rep.signature === 'string') {
-      const want = crypto.createHmac('sha256', project.secret).update(reporterId).digest('hex');
-      const got = rep.signature.toLowerCase();
-      verified = got.length === want.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want));
-    }
+    const verified = Boolean(reporterId) && verifyUserSignature(project.secret, reporterId, rep.signature);
     const data = {
       page: {
         route: optStr(page.route, 500), referrer: optStr(page.referrer, 1000),
@@ -366,11 +504,11 @@ export class Store {
     this.db.exec('BEGIN');
     try {
       this.db.prepare(`INSERT INTO requests (id, project_id, created_at, updated_at, status, approved, mode, title, note, page_url, page_title,
-          reporter_id, reporter_name, reporter_ip, user_agent, screenshot_path, annotated_path, image_width, image_height, data, client_id)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+          reporter_id, reporter_name, reporter_ip, user_agent, screenshot_path, annotated_path, image_width, image_height, data, client_id, reporter_token)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
         .run(id, project.id, at, at, 'open', mode === 'public' ? 0 : 1, mode, title, note, str(page.url, 2000), str(page.title, 300),
           reporterId ?? null, optStr(rep.name, 200) ?? null, meta.ip ?? null, optStr(meta.userAgent, 500) ?? null,
-          screenshot, annotated, finite(img.w, 0) || null, finite(img.h, 0) || null, JSON.stringify(data), meta.clientId ?? null);
+          screenshot, annotated, finite(img.w, 0) || null, finite(img.h, 0) || null, JSON.stringify(data), meta.clientId ?? null, meta.reporterToken ? sha256(meta.reporterToken) : null);
       const ins = this.db.prepare('INSERT INTO marks (request_id, n, type, status, comment, selector, component, text, rect, crop_path, data) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
       for (const m of marks) {
         ins.run(id, m.n, m.type, m.status, m.comment, m.selector ?? null, m.component ?? null, m.text ?? null,
