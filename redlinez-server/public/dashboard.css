@@ -188,3 +188,11 @@ a.btn { display: inline-block; text-decoration: none; }
 .row.quick { margin-top: 10px; gap: 6px; }
 .check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .check input { width: auto; }
+.chip.risk.high { color: #fff; background: #d92d20; border-color: #d92d20; }
+.chip.risk.medium { color: #8a4b00; background: color-mix(in srgb, #f79009 18%, transparent); border-color: #f79009; }
+.chip.risk.low { color: var(--muted); }
+.scan { margin: 8px 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); }
+.scan ul { margin: 6px 0 0; padding-left: 18px; }
+.scan.high { border-color: #d92d20; background: color-mix(in srgb, #d92d20 8%, transparent); }
+.scan.medium { border-color: #f79009; background: color-mix(in srgb, #f79009 8%, transparent); }
+.scan.none { color: var(--muted); border: 0; padding: 0; }

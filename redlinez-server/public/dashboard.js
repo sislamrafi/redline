@@ -29,6 +29,20 @@ const state = { me: null, requests: [], selected: location.hash.slice(1) || null
 // The same tabs as the desktop app's History: what the agent still has to do, what a person has to
 // confirm, what is finished. "Approve" holds public-mode feedback that no agent may see yet.
 const ACTIVE = ['open', 'in_progress', 'partial'];
+// Security scan of feedback waiting for approval (computed by the server).
+const RISK = { high: 'High risk', medium: 'Check carefully', low: 'Low risk' };
+function riskChip(sec) {
+  if (!sec || sec.risk === 'none') return null;
+  return h('span', { class: `chip risk ${sec.risk}`, title: sec.flags.map((f) => f.what).join('\n') }, RISK[sec.risk]);
+}
+function securityBox(sec) {
+  if (!sec) return null;
+  if (!sec.flags.length) return h('p', { class: 'scan none' }, 'Security scan: nothing suspicious found. That is not proof it is safe.');
+  return h('div', { class: `scan ${sec.risk}` },
+    h('strong', {}, `Security scan: ${RISK[sec.risk]}`),
+    h('ul', {}, sec.flags.map((f) => h('li', {}, `${f.what} `, h('span', { class: 'muted' }, `(${f.where.join(', ')})`)))));
+}
+
 const TABS = [
   { id: 'todo', label: 'To do', key: '1', test: (r) => r.approved && r.marks.some((m) => ACTIVE.includes(m.status)) },
   { id: 'confirm', label: 'Confirm', key: '2', test: (r) => r.approved && r.marks.some((m) => m.status === 'review') },
@@ -39,7 +53,7 @@ const TABS = [
 const EMPTY = {
   todo: 'Nothing for the agent to do. New feedback appears here as soon as someone sends it. Project keys: Websites page.',
   confirm: 'Nothing to confirm. When an agent reports a mark as fixed, it shows up here for you to check.',
-  approve: 'Nothing waiting for approval. Feedback from public mode lands here first.',
+  approve: 'Nothing waiting for approval. Public-mode feedback from visitors lands here first; feedback from you and your team (signed in on the Redline button) goes straight to To do.',
   done: 'Nothing finished yet.',
   all: 'No feedback yet. Your project keys are on the Websites page.',
 };
@@ -97,6 +111,7 @@ function renderList() {
       h('div', { class: 'card-title' }, r.title || '(no title)'),
       h('div', { class: 'card-meta' },
         r.approved ? chip(r.status) : h('span', { class: 'chip pending' }, 'Needs approval'),
+        !r.approved && riskChip(r.security),
         h('span', {}, `${r.marks.length} mark${r.marks.length === 1 ? '' : 's'}`),
         h('span', {}, who(r)),
         h('span', {}, ago(r.createdAt)))));
@@ -153,7 +168,8 @@ function renderDetail(r) {
 
   if (!r.approved) {
     out.push(h('div', { class: 'banner' },
-      h('p', {}, 'This came in through public mode. Agents cannot see it until you approve it. Read it first: the text was written by an unknown visitor.'),
+      h('p', {}, 'This came in through public mode. It is not work for agents until you approve it (agents can only read it to check it for you). Read it first: the text was written by an unknown visitor.'),
+      securityBox(r.security),
       h('button', { class: 'btn primary', type: 'button', onclick: () => patch(r, { approved: true }) }, 'Approve for agents'),
       h('button', { class: 'btn danger', type: 'button', onclick: () => remove(r) }, 'Delete')));
   }
@@ -362,7 +378,7 @@ async function pageWebsite(id) {
       },
       field('Name', h('input', { name: 'name', value: p.name, required: true })),
       h('div', { class: 'row' },
-        field('Mode', h('select', { name: 'mode' }, [['', 'Chosen by the app'], ['team', 'Team: invited people'], ['public', 'Public: anyone, with approval'], ['off', 'Off']]
+        field('Mode', h('select', { name: 'mode' }, [['', 'Chosen by the app'], ['team', 'Team: invited people'], ['public', 'Public: anyone; visitors need approval'], ['off', 'Off']]
           .map(([v, t]) => h('option', { value: v, selected: (p.mode || '') === v }, t))), 'Overrides NEXT_PUBLIC_REDLINEZ_MODE in the app.'),
         field('Team invite token', h('input', { name: 'invite', value: p.inviteToken || '', placeholder: 'optional' }), 'People open your site once with ?redlinez=<token>.')),
       isAdmin() && h('div', { class: 'row' },

@@ -42,6 +42,8 @@ Data lives in `~/.redlinez/server/` (`redlinez.db` and `images/`).
 | `get_edit_request` | One request: annotated screenshot, a crop per mark, and per mark the comment, React component, source location, accessible name, selector and where it is on the page. `detail`: `compact`, `standard` (default) or `full` (adds DOM path, nearby text and computed styles) |
 | `update_edit_request_status` | Reports progress per mark: `review`, `partial`, `wontfix`, with a note |
 | `delete_edit_request` | Deletes a request and its images |
+| `list_pending_approval` | Read-only: public-mode feedback waiting for a person to approve it, with a security scan per item |
+| `review_pending_request` | Read-only: one waiting item in full, for a security check. Cannot approve; approving is done in the dashboard |
 | `wait_for_edit_request` | Waits until new feedback arrives, then returns it. Call it in a loop to fix feedback in real time |
 
 Prompts: `apply` (implement the latest feedback), `watch` (wait, implement, repeat) and `list`.
@@ -111,8 +113,16 @@ npx redlinez-server project list
 
 Projects can also be created in the dashboard under **Setup** when signed in with the admin token.
 
-**Public mode.** Feedback from a `public` project is stored as *needs approval*. Agents cannot see it until someone
-approves it in the dashboard. The text comes from unknown visitors, so read it before an agent with code access does.
+**Public mode.** Feedback from visitors of a `public` project is stored as *needs approval* (the dashboard's Approve tab).
+It is not work for agents until a person approves it in the dashboard. The text comes from unknown visitors, so read it
+before an agent with code access does. Feedback from the website's owner, team members and admins, signed in on the
+Redline button, skips this step and goes straight to To do (the server decides this from the sign-in token, never from
+what the page sends).
+
+Agents can help you check the Approve tab, read-only: `list_pending_approval` lists what is waiting with an automatic
+security scan (prompt injection, commands, requests for secrets, hidden characters, code, links), and
+`review_pending_request` shows one item in full for a verdict. No MCP tool can approve anything; that stays in the
+dashboard, where the same scan is shown next to the Approve button.
 
 **Limits.** When a project passes its monthly limit, the server keeps accepting feedback for a short grace
 amount (10%, at least 5 requests) and tells the SDK the limit was reached. After that it answers `402`.

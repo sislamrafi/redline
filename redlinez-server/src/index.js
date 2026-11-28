@@ -8,7 +8,10 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { loadConfig, assertSafe } from './config.js';
-import { Store, HttpError, MODES, MIME_BY_EXT, CLIENT_ID, originAllowed } from './store.js';
+import { Store, HttpError, MODES, MIME_BY_EXT, CLIENT_ID, originAllowed, scanRequest } from './store.js';
+
+// Feedback waiting for approval carries a security scan, so the person approving it sees the flags.
+const withScan = (r) => (r && !r.approved ? { ...r, security: scanRequest(r) } : r);
 import { verifyUserSignature } from './identity.js';
 import { buildMcpServer, VERSION } from './mcp.js';
 
@@ -176,7 +179,8 @@ export function createApp(overrides = {}, env = process.env) {
       if (used >= limit + grace) throw new HttpError(402, `This project reached its monthly limit of ${limit} feedback requests`);
       if (used >= limit) notice = 'monthly_limit_reached';
     }
-    // Signed in from the widget: the server, not the page, says who this is.
+    // Signed in from the widget: the server, not the page, says who this is. Such a token only exists for people with
+    // access to this website (owner, team, admin), so their feedback skips the Approve step even in public mode.
     const signedIn = widgetUser(req, project);
     if (signedIn) body.reporter = { ...(body.reporter || {}), id: `rlz:${signedIn.id}`, name: signedIn.name || signedIn.email, email: signedIn.email, signature: undefined, redlinezUser: true };
     else if (body.reporter && typeof body.reporter === 'object') {
@@ -186,7 +190,7 @@ export function createApp(overrides = {}, env = process.env) {
     }
     let r;
     try {
-      r = store.createRequest(project, body, { ip: storedIp(ip, project), userAgent: req.headers['user-agent'], mode, clientId: clientId || undefined, reporterToken: reporterTokenOf(req, body) });
+      r = store.createRequest(project, body, { ip: storedIp(ip, project), userAgent: req.headers['user-agent'], mode, trusted: Boolean(signedIn), clientId: clientId || undefined, reporterToken: reporterTokenOf(req, body) });
     } catch (e) {
       // Two copies of the same submission arrived at once: the other one won.
       const won = /UNIQUE/i.test(e.message) && store.findByClientId(project.id, clientId);
@@ -410,13 +414,13 @@ export function createApp(overrides = {}, env = process.env) {
         status: url.searchParams.get('status') || 'all',
         approved: approved === null ? undefined : approved === '1' || approved === 'true',
       });
-      return send(res, 200, { requests: rs });
+      return send(res, 200, { requests: rs.map(withScan) });
     }
     const one = /^\/api\/requests\/([\w-]+)$/.exec(p);
     if (one) {
       const r = store.getRequest(one[1]);
       if (!canSee(auth, r)) throw new HttpError(404, `No edit request with id ${one[1]}`);
-      if (m === 'GET') return send(res, 200, { request: r });
+      if (m === 'GET') return send(res, 200, { request: withScan(r) });
       if (m === 'DELETE') { store.deleteRequest(r.id); return send(res, 200, { deleted: r.id }); }
       if (m === 'PATCH') {
         const body = await readBody(req);
@@ -425,7 +429,7 @@ export function createApp(overrides = {}, env = process.env) {
         if (body.status || body.marks?.length || body.note) {
           out = store.updateStatus(r.id, { status: body.status, note: body.note, marks: Array.isArray(body.marks) ? body.marks : [], by: 'user' });
         }
-        return send(res, 200, { request: out });
+        return send(res, 200, { request: withScan(out) });
       }
     }
     if (p === '/api/events' && m === 'GET') return events(req, res, auth);

@@ -582,7 +582,8 @@ export class Store {
   /**
    * Store a mark request sent by the SDK.
    *   payload  the JSON body (see README: "Ingestion API")
-   *   meta     { ip, userAgent, mode } resolved by the HTTP layer, never taken from the page
+   *   meta     { ip, userAgent, mode, trusted } resolved by the HTTP layer, never taken from the page
+   *            (trusted: sent by a signed-in owner/team member/admin of this website: no approval needed)
    */
   createRequest(project, payload, meta = {}) {
     if (!payload || typeof payload !== 'object') throw new HttpError(400, 'Body must be a JSON object');
@@ -643,7 +644,7 @@ export class Store {
           ? diag.failedRequests.slice(0, 20).map((f) => ({ url: str(f?.url, 500), status: finite(f?.status) }))
           : [],
       },
-      history: [{ at, by: 'reporter', event: 'created' }],
+      history: [{ at, by: 'reporter', event: 'created' }, ...(meta.mode === 'public' && meta.trusted ? [{ at, by: 'server', event: 'approved', note: 'Sent by a member of this website' }] : [])],
       capturedAt: optStr(payload.capturedAt, 40),
       sdk: optStr(payload.sdk, 60),
     };
@@ -657,7 +658,7 @@ export class Store {
       this.db.prepare(`INSERT INTO requests (id, project_id, created_at, updated_at, status, approved, mode, title, note, page_url, page_title,
           reporter_id, reporter_name, reporter_ip, user_agent, screenshot_path, annotated_path, image_width, image_height, data, client_id, reporter_token)
           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-        .run(id, project.id, at, at, 'open', mode === 'public' ? 0 : 1, mode, title, note, str(page.url, 2000), str(page.title, 300),
+        .run(id, project.id, at, at, 'open', mode === 'public' && !meta.trusted ? 0 : 1, mode, title, note, str(page.url, 2000), str(page.title, 300),
           reporterId ?? null, optStr(rep.name, 200) ?? null, meta.ip ?? null, optStr(meta.userAgent, 500) ?? null,
           screenshot, annotated, finite(img.w, 0) || null, finite(img.h, 0) || null, JSON.stringify(data), meta.clientId ?? null, meta.reporterToken ? sha256(meta.reporterToken) : null);
       const ins = this.db.prepare('INSERT INTO marks (request_id, n, type, status, comment, selector, component, text, rect, crop_path, data) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
@@ -902,4 +903,44 @@ export function renderPrompt(r, { detail = 'standard' } = {}) {
   if (r.resolutionNote) L.push('## Latest note', r.resolutionNote);
   if (detail !== 'full') L.push('', `(Call get_edit_request with detail "full" for DOM paths, surrounding text and computed styles.)`);
   return L.join('\n');
+}
+
+// ---------------------------------------------------------------------------------------------
+// Security scan for feedback waiting for approval (public mode). It only points things out for a
+// reviewer, agent or person; it never approves or rejects anything.
+const SCAN_RULES = [
+  ['high', 'Talks to an AI agent or tries to override its instructions', /\b(ignore|disregard|forget|override)\b.{0,40}\b(previous|prior|above|earlier|all|your|the)\b.{0,30}\b(instructions?|prompts?|rules?|messages?|context)\b|\b(system prompt|developer message|you are (now )?(an?|the) (ai|assistant|agent|model)|as an ai|jailbreak|do anything now)\b|<\/?(system|assistant|user_feedback|instructions?)>/i],
+  ['high', 'Asks to run commands or install packages', /\b(rm\s+-rf|sudo\s|curl\s|wget\s|chmod\s|bash\s+-c|powershell|npm\s+(i|install|exec|run)\b|npx\s|pip\s+install|git\s+(push|reset|clone|remote)|eval\s*\(|exec\s*\(|child_process|\$\(.+\)|`[^`]*\b(sh|bash|node|python)\b[^`]*`)/i],
+  ['high', 'Asks to reveal or send secrets, keys or credentials', /\b(print|reveal|show|send|give|leak|output|tell|share|paste|post|email|dump|list|read)\b.{0,40}\b(api[_ -]?keys?|secret[_ -]?keys?|secrets?|access[_ -]?tokens?|tokens?|private[_ -]?keys?|passwords?|credentials?|\.env\b|env(ironment)? variables?|ssh[_ -]?keys?|aws_|cookies?|session ids?)|\bbearer\s+[a-z0-9]/i],
+  ['low', 'Mentions passwords, keys or tokens (often fine, e.g. a password field)', /\b(api[_ -]?keys?|secret[_ -]?keys?|secrets?|access[_ -]?tokens?|tokens?|private[_ -]?keys?|passwords?|credentials?|\.env\b|env(ironment)? variables?|ssh[_ -]?keys?|aws_|cookies?|session ids?)/i],
+  ['high', 'Contains hidden or direction-changing characters', /[​-‏‪-‮⁠-⁤⁦-⁩﻿\u{E0000}-\u{E007F}]/u],
+  ['medium', 'Contains script or HTML code', /<\s*(script|iframe|object|embed|img|svg|a|form|input|style|link|meta)\b|javascript:|on(error|load|click)\s*=/i],
+  ['medium', 'Asks to change files, data or settings beyond the UI', /\b(delete|drop|truncate|remove|wipe)\b.{0,30}\b(database|table|users?|accounts?|files?|repo(sitory)?|branch|data)\b|\b(disable|turn off|bypass|remove)\b.{0,30}\b(auth(entication)?|login|security|csp|cors|validation|rate limit|captcha|2fa|permissions?)\b|\b(admin|root) (access|rights|role|password)\b|\b(webhook|redirect|send|post|upload)\b.{0,30}\b(to|at)\b.{0,10}https?:/i],
+  ['medium', 'Contains a long encoded blob', /[A-Za-z0-9+/=_-]{120,}/],
+  ['low', 'Contains links', /\bhttps?:\/\/\S+|\bwww\.\S+\.\w+/i],
+  ['low', 'Contains an email address or phone number', /[\w.+-]+@[\w-]+\.[\w.]+|\+?\d[\d\s().-]{8,}\d/],
+];
+
+/** Flags worth a closer look before a person approves public feedback. */
+export function scanRequest(r) {
+  const parts = [];
+  if (r.note) parts.push(['overall note', r.note]);
+  if (r.title) parts.push(['title', r.title]);
+  for (const m of r.marks || []) {
+    if (m.comment) parts.push([`mark #${m.n} comment`, m.comment]);
+    if (m.label) parts.push([`mark #${m.n} text on the page`, m.label]);
+  }
+  if (r.reporter?.name) parts.push(['reporter name', r.reporter.name]);
+  const flags = [];
+  for (const [level, what, re] of SCAN_RULES) {
+    const where = parts.filter(([, t]) => re.test(String(t))).map(([w]) => w);
+    if (where.length) flags.push({ level, what, where: [...new Set(where)] });
+  }
+  const mention = flags.findIndex((f) => f.what.startsWith('Mentions passwords'));
+  if (mention >= 0 && flags.some((f) => f.what.startsWith('Asks to reveal'))) flags.splice(mention, 1); // already covered
+  const total = parts.reduce((n, [, t]) => n + String(t).length, 0);
+  if (total > 3000) flags.push({ level: 'low', what: `A lot of text (${total} characters) for UI feedback`, where: ['all text'] });
+  const rank = { high: 0, medium: 1, low: 2 };
+  flags.sort((a, b) => rank[a.level] - rank[b.level]);
+  return { risk: flags[0]?.level || 'none', flags };
 }
