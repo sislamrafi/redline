@@ -51,7 +51,7 @@ export function Redlinez(props) {
     if (cfg.mode === 'off' || cfg.enabled === false) return undefined;
     let cancelled = false;
     import('./core.js')
-      .then(({ initRedlinez }) => initRedlinez(cfg))
+      .then(({ initRedlinez }) => initRedlinez(cfg, () => cancelled))
       .then((api) => {
         if (!api) return;
         if (cancelled) { api.destroy(); return; }

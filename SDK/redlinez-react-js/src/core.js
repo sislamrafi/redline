@@ -8,7 +8,7 @@ import { installDiagnostics, readDiagnostics } from './diagnostics.js';
 import { ACCENT, bboxOf, simplify, pathLength, svgPath, markBounds, badgePoint } from './shapes.js';
 import { createOutbox, openBackend, classifyResponse, newClientId } from './outbox.js';
 
-export const SDK_VERSION = '0.4.0';
+export const SDK_VERSION = '0.4.1';
 export const LOCAL_SERVER = 'http://localhost:4480';
 export const CLOUD_SERVER = 'https://api.redlinez.dev';
 const HOST_TAG = 'redlinez-root';
@@ -1458,14 +1458,26 @@ export function mountRedlinez(options = {}) {
  * The server can override the mode or switch feedback off (project settings). When the server cannot
  * be reached the overlay is still shown: submissions wait in the browser and are sent later.
  */
-export async function initRedlinez(options = {}) {
+// Each initRedlinez call gets a number; only the newest one may mount. In development React Strict Mode
+// runs effects twice (run, clean up, run again): both runs fetch the config, and whichever answer comes back
+// last used to win, so an older run could replace (and then destroy) the newer widget. See test/strictmode.test.js.
+let initGeneration = 0;
+
+/**
+ * isCancelled: optional () => boolean. When it returns true after the config request (the caller was
+ * unmounted meanwhile), nothing is mounted and null is returned.
+ */
+export async function initRedlinez(options = {}, isCancelled = () => false) {
   if (typeof window === 'undefined') return null;
+  const generation = ++initGeneration;
   const mode = options.mode || 'off';
   if (mode === 'off' || options.enabled === false) return null;
   const serverUrl = String(options.serverUrl || (mode === 'dev' ? LOCAL_SERVER : CLOUD_SERVER)).replace(/\/+$/, '');
   const invite = options.invite || inviteToken();
   if (mode === 'team' && !invite && options.enabled !== true) return null;
   const remote = await fetchRemoteConfig({ serverUrl, projectKey: options.projectKey, invite });
+  // Cancelled by the caller, or a newer call started while this one waited: do not mount.
+  if (isCancelled() || generation !== initGeneration) return null;
   if (remote === null) console.info(`[redlinez] Server ${serverUrl} is not reachable right now; feedback will be kept in this browser until it is.`);
   if (remote && remote.enabled === false) return null;
   return mountRedlinez({ ...options, mode: remote?.mode && remote.mode !== 'off' ? remote.mode : mode, serverUrl, invite });

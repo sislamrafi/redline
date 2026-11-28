@@ -63,8 +63,12 @@ export const SDK_VERSION: string;
 export const LOCAL_SERVER: string;
 export const CLOUD_SERVER: string;
 
-/** Checks the mode and the server's settings, then mounts the overlay. Resolves to null when feedback is off. */
-export function initRedlinez(options?: RedlinezOptions): Promise<RedlinezInstance | null>;
+/**
+ * Checks the mode and the server's settings, then mounts the overlay. Resolves to null when feedback is off,
+ * when `isCancelled()` returns true once the config has loaded, or when a newer call has started meanwhile
+ * (only the newest call mounts, so React Strict Mode's double effects cannot leave the page without a widget).
+ */
+export function initRedlinez(options?: RedlinezOptions, isCancelled?: () => boolean): Promise<RedlinezInstance | null>;
 /** Mounts the overlay immediately, without asking the server. */
 export function mountRedlinez(options?: RedlinezOptions): RedlinezInstance | null;
 export function fetchRemoteConfig(options: { serverUrl: string; projectKey?: string; invite?: string }): Promise<{ enabled: boolean; mode: RedlinezMode | null } | null>;

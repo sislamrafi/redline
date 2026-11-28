@@ -262,6 +262,13 @@ initRedlinez({ mode: 'dev', serverUrl: 'http://localhost:4480' });
 - **Hotkey.** The default is `Alt+Shift+R`, so it does not clash with the Redlinez desktop app (`Alt+Shift+M`).
 - **Content Security Policy.** Your `connect-src` must allow the server URL.
 
+## Changes
+
+- **0.4.1** — Fix: in development (React Strict Mode) the Redline button sometimes did not appear, most often in
+  Safari/WebKit. Strict Mode runs the mount effect twice; when the second run's config request finished first, the
+  first run replaced the widget and then removed itself. Now only the newest call mounts, and a cancelled one never
+  does. `initRedlinez(options, isCancelled)` takes an optional cancel check. Production builds were not affected.
+
 ## License
 
 MIT
