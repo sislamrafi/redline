@@ -218,6 +218,19 @@ export function createApp(overrides = {}, env = process.env) {
   }
 
   // ---------- open feedback on one page (shown on the page while marking) ----------
+  // Marks sent before page-space shapes were stored: rebuild the drawing from its screenshot points.
+  // The mark's bounds are known in both spaces (screenshot pixels and page CSS pixels), which gives the scale and offset.
+  function shapeFromScreenshot(m) {
+    const pr = m.target?.pageRect, ir = m.rect;
+    if (m.type === 'box' && pr) return { rect: pr };
+    if (!pr || !ir || !(ir.w > 0) || !m.points?.length) return undefined;
+    const k = pr.w / ir.w;
+    const ox = pr.x - ir.x * k, oy = pr.y - ir.y * k;
+    // The element it was drawn on, as it was then: lets the widget move the drawing with that element.
+    const c = m.target?.context;
+    const anchor = c?.pagePoint && c?.size?.w > 0 ? { x: c.pagePoint.x, y: c.pagePoint.y, w: c.size.w, h: c.size.h } : undefined;
+    return { points: m.points.map((p) => ({ x: Math.round(p.x * k + ox), y: Math.round(p.y * k + oy) })), anchor };
+  }
   // Signed-in team members see everything still open on the page; anyone else sees only what their own browser sent.
   const pathOf = (u) => { try { return new URL(u).pathname.replace(/\/+$/, '') || '/'; } catch { return null; } };
   async function pageMarks(req, res, url) {
@@ -243,6 +256,7 @@ export function createApp(overrides = {}, env = process.env) {
         marks.push({
           requestId: r.id, n: m.n, type: m.type, status: m.status, comment: m.comment, label: m.label, agentNote: m.agentNote,
           selector: m.target?.selector, pageRect: m.target?.pageRect, component: m.target?.component, a11y: m.target?.context?.a11y,
+          shape: m.pageShape || shapeFromScreenshot(m),
           viewport: r.page?.viewport, createdAt: r.createdAt, title: r.title,
           by: team ? (r.reporter?.name || (r.reporter?.id ? 'signed-in user' : 'anonymous')) : 'you',
         });

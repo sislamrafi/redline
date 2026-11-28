@@ -138,6 +138,12 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
   font-size: 11px; font-weight: 700; display: grid; place-items: center; pointer-events: auto; box-shadow: 0 1px 4px rgb(0 0 0 / .3); }
 .ghost.review .gpin { background: #a06a12; }
 .ghost.pinonly { border: 0; background: none; width: 0 !important; height: 0 !important; }
+.ghost.shape { border-style: solid; border-color: rgb(240 69 43 / .55); background: none; }
+.ghostink { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 2147483645; overflow: visible; }
+.ghostink path { fill: none; stroke: ${ACCENT}; stroke-opacity: .55; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.ghostink path.review { stroke: #a06a12; }
+.glabel { position: fixed; pointer-events: none; z-index: 2147483645; background: rgb(255 255 255 / .85); border: 1.5px solid rgb(240 69 43 / .55); color: rgb(240 69 43 / .8);
+  font: 600 15px/1.3 system-ui, sans-serif; padding: 6px; white-space: pre; border-radius: 2px; }
 .gcard, .acct { position: fixed; z-index: 2147483647; width: 300px; max-width: calc(100vw - 16px); background: #fff; color: #1f211d; border: 1px solid #d3d4cb; border-radius: 12px;
   padding: 12px; box-shadow: 0 8px 30px rgb(0 0 0 / .28); cursor: default; font-size: 13px; }
 .gcard .t { font-weight: 600; font-size: 14px; margin: 4px 0; white-space: pre-wrap; }
@@ -572,6 +578,28 @@ export function mountRedlinez(options = {}) {
   }
 
   // ---------- feedback still open on this page ----------
+  // Marks belong to the page they were made on. In a single-page app the address changes without a reload:
+  // watch it while marking, park the drafts of the page you left, and load what is open on the new one.
+  const pathNow = () => location.pathname.replace(/\/+$/, '') || '/';
+  const parked = new Map(); // path → { marks, redactions, order }
+  function onPathChange(next) {
+    if (state.editing) commitEdit();
+    if (state.marks.length || state.redactions.length) parked.set(state.path, { marks: state.marks, redactions: state.redactions, order: state.order });
+    const back = parked.get(next);
+    parked.delete(next);
+    state.marks = back?.marks || [];
+    state.redactions = back?.redactions || [];
+    state.order = back?.order || [];
+    state.path = next;
+    ex.marks = [];
+    show(gcard, false);
+    refresh();
+    loadExisting();
+    const elsewhere = [...parked.values()].reduce((n, d) => n + d.marks.length, 0);
+    if (back) say(`Back on ${next}: your ${back.marks.length} unsent mark${back.marks.length === 1 ? ' is' : 's are'} here again.`);
+    else if (elsewhere) say(`New page. Your ${elsewhere} unsent mark${elsewhere === 1 ? ' stays' : 's stay'} on the page where you made ${elsewhere === 1 ? 'it' : 'them'}.`);
+  }
+  const pathTimer = setInterval(() => { if (state.active && pathNow() !== state.path) onPathChange(pathNow()); }, 300);
   const EYE_KEY = 'redlinez_show_open';
   const ex = { marks: [], show: storage.get(EYE_KEY) !== '0', team: false, path: null, timer: 0 };
   async function loadExisting() {
@@ -632,19 +660,73 @@ export function mountRedlinez(options = {}) {
     const w = Math.min(300, window.innerWidth - 16);
     Object.assign(gcard.style, { left: `${Math.min(Math.max(8, r.right - w), window.innerWidth - w - 8)}px`, top: `${r.bottom + 8 + 180 > window.innerHeight ? Math.max(8, r.top - (gcard.offsetHeight || 170) - 8) : r.bottom + 8}px` });
   }
+  // Where a drawing goes now: relative to the element it was drawn on (so it follows layout changes),
+  // else at its page position.
+  function ghostMapper(m) {
+    const a = m.shape?.anchor;
+    let c = null;
+    if (a && m.selector) {
+      try { const node = document.querySelector(m.selector); if (node && !host.contains(node)) { const r = rectOf(node); if (r.w > 0 && r.h > 0) c = r; } } catch { /* invalid selector */ }
+    }
+    if (a && c && a.w > 0) {
+      const k = c.w / a.w;
+      return (p) => ({ x: c.x + (p.x - a.x) * k, y: c.y + (p.y - a.y) * k });
+    }
+    return (p) => toView(p);
+  }
+  function drawGhostShape(m, svg) {
+    const sh = m.shape;
+    if (!sh) return null;
+    const map = ghostMapper(m);
+    if ((m.type === 'pen' || m.type === 'arrow') && sh.points?.length >= 2) {
+      const pts = sh.points.map(map);
+      const path = document.createElementNS(SVG_NS, 'path');
+      path.setAttribute('d', svgPath({ type: m.type, points: pts }));
+      if (m.status === 'review') path.setAttribute('class', 'review');
+      svg.append(path);
+      const b = badgePoint({ type: m.type, points: pts });
+      return { pinAt: b, outline: null };
+    }
+    if (m.type === 'text' && sh.points?.length) {
+      const p = map(sh.points[0]);
+      const label = el('div', { class: 'glabel', text: m.label || ' ' });
+      Object.assign(label.style, { left: `${p.x}px`, top: `${p.y}px` });
+      return { pinAt: p, outline: null, extra: label };
+    }
+    if (m.type === 'box' && sh.rect) {
+      const p1 = map(sh.rect), p2 = map({ x: sh.rect.x + sh.rect.w, y: sh.rect.y + sh.rect.h });
+      return { pinAt: null, outline: { x: p1.x, y: p1.y, w: p2.x - p1.x, h: p2.y - p1.y }, shape: true };
+    }
+    return null;
+  }
   function renderGhosts() {
     if (!state.active || !ex.show || !ex.marks.length) { ghostBox.replaceChildren(); return; }
-    ghostBox.replaceChildren(...ex.marks.map((m, i) => {
-      const r = ghostRect(m);
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', 'ghostink');
+    svg.setAttribute('aria-hidden', 'true');
+    const extras = [];
+    const boxes = ex.marks.map((m, i) => {
+      const drawn = drawGhostShape(m, svg);
+      if (drawn && !drawn.outline) {
+        // A drawing (line, arrow, text): the shape is drawn above, the pin sits at its start.
+        if (drawn.extra) extras.push(drawn.extra);
+        const pin = el('button', { class: 'gpin', type: 'button', text: String(i + 1), 'aria-label': `Open feedback ${i + 1}: ${m.comment || m.label || ''}`, title: m.comment || m.label || '' });
+        pin.addEventListener('click', (e) => { e.stopPropagation(); openGhost(m, i, pin); });
+        const holder = el('div', { class: `ghost pinonly${m.status === 'review' ? ' review' : ''}` }, pin);
+        place(holder, { x: drawn.pinAt.x + 11, y: drawn.pinAt.y + 11, w: 0, h: 0 });
+        return holder;
+      }
+      const r = drawn?.outline || ghostRect(m);
       if (!r) return null;
       const pin = el('button', { class: 'gpin', type: 'button', text: String(i + 1), 'aria-label': `Open feedback ${i + 1}: ${m.comment || m.label || ''}`, title: m.comment || m.label || '' });
       pin.addEventListener('click', (e) => { e.stopPropagation(); openGhost(m, i, pin); });
       // A mark on the whole page (body, a full-page wrapper) is shown as a pin only: an outline around everything says nothing.
       const huge = /^(html|body)$/i.test(m.selector || '') || (r.w >= window.innerWidth * 0.9 && r.h >= window.innerHeight * 0.9);
-      const box = el('div', { class: `ghost${m.status === 'review' ? ' review' : ''}${huge ? ' pinonly' : ''}` }, pin);
+      const box = el('div', { class: `ghost${m.status === 'review' ? ' review' : ''}${huge ? ' pinonly' : ''}${drawn?.shape ? ' shape' : ''}` }, pin);
       place(box, huge ? { x: Math.max(16, r.x + 24), y: Math.max(16, r.y + 24), w: 0, h: 0 } : r);
       return box;
-    }).filter(Boolean));
+    }).filter(Boolean);
+    ghostBox.replaceChildren(svg, ...extras, ...boxes);
   }
 
   // ---------- history: what this person sent and what happened to it ----------
@@ -939,7 +1021,10 @@ export function mountRedlinez(options = {}) {
   function refresh() {
     renderMarks();
     const n = state.marks.length;
-    count.textContent = n ? `${n} mark${n === 1 ? '' : 's'}` : '';
+    const away = [...parked.entries()].filter(([, d]) => d.marks.length);
+    const awayN = away.reduce((k, [, d]) => k + d.marks.length, 0);
+    count.textContent = [n ? `${n} mark${n === 1 ? '' : 's'}` : '', awayN ? `${awayN} elsewhere` : ''].filter(Boolean).join(' · ');
+    count.title = awayN ? `Unsent marks on ${away.map(([p, d]) => `${p} (${d.marks.length})`).join(', ')}. Go back to that page to send them.` : '';
     sendBtn.disabled = state.sending || (!n && !noteInput.value.trim());
     undoBtn.disabled = !state.order.length || state.sending;
     sendBtn.textContent = state.sending ? 'Sending…' : 'Send';
@@ -1048,7 +1133,7 @@ export function mountRedlinez(options = {}) {
 
   /** type: element | box | pen | arrow | text. rect/points in viewport coordinates. */
   function addMark(type, { rect, points, target, from }) {
-    const m = { n: state.marks.length + 1, type, comment: '', el: type === 'element' ? target : null, target: describeElement(target) };
+    const m = { n: state.marks.length + 1, type, comment: '', el: type === 'element' ? target : null, anchorEl: target, target: describeElement(target) };
     if (from) m.from = describeElement(from);
     if (rect) m.rect = { ...toPage(rect), w: rect.w, h: rect.h };
     if (points) m.points = points.map(toPage);
@@ -1171,6 +1256,10 @@ export function mountRedlinez(options = {}) {
   function open() {
     if (state.active) return;
     state.active = true;
+    state.path = pathNow();
+    // Drafts left on this page earlier (made, then you moved on and sent from another page) come back.
+    const back = parked.get(state.path);
+    if (back) { parked.delete(state.path); state.marks = back.marks; state.redactions = back.redactions; state.order = back.order; }
     show(launch, false); show(layer, true); show(bar, true);
     ink.style.display = '';
     setTool(state.tool);
@@ -1185,7 +1274,10 @@ export function mountRedlinez(options = {}) {
   }
   function close(force) {
     if (!state.active) return;
-    if (!force && state.marks.length && !window.confirm(`Discard ${state.marks.length} mark${state.marks.length === 1 ? '' : 's'}?`)) return;
+    const total = state.marks.length + [...parked.values()].reduce((k, d) => k + d.marks.length, 0);
+    if (!force && total && !window.confirm(`Discard ${total} mark${total === 1 ? '' : 's'}?`)) return;
+    // Sending only sends this page's marks: drafts parked on other pages are kept for when you go back.
+    if (force !== 'sent') parked.clear();
     state.active = false;
     state.marks = [];
     state.redactions = [];
@@ -1251,6 +1343,16 @@ export function mountRedlinez(options = {}) {
           points: o.points?.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) })),
           target: { ...m.target, pageRect: m.rect || markBounds(m) },
           from: m.from,
+          // The drawing in page coordinates, with the element it was drawn on, so it can be shown again in place.
+          page: {
+            points: m.points?.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) })),
+            rect: m.rect ? { x: Math.round(m.rect.x), y: Math.round(m.rect.y), w: Math.round(m.rect.w), h: Math.round(m.rect.h) } : undefined,
+            anchor: (() => {
+              const a = m.anchorEl?.isConnected ? rectOf(m.anchorEl) : null;
+              return a ? { x: Math.round(a.x + window.scrollX), y: Math.round(a.y + window.scrollY), w: Math.round(a.w), h: Math.round(a.h) } : undefined;
+            })(),
+            viewport: { w: window.innerWidth, h: window.innerHeight },
+          },
         };
       }),
       images: shot ? { size: shot.size, screenshot: shot.screenshot, annotated: shot.annotated, crops: shot.crops } : undefined,
@@ -1272,7 +1374,7 @@ export function mountRedlinez(options = {}) {
       // Saved first, sent second: if anything below fails, the submission is still in this browser.
       await box.add(payload);
       state.sending = false;
-      close(true);
+      close(parked.size ? 'sent' : true);
       const res = await flush({ force: true });
       const mine = res.sent.find((s) => s.clientId === payload.clientId);
       if (mine) {
@@ -1334,6 +1436,7 @@ export function mountRedlinez(options = {}) {
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisible);
       clearInterval(retryTimer);
+      clearInterval(pathTimer);
       clearInterval(hist.timer);
       for (const u of hist.images.values()) URL.revokeObjectURL(u);
       cancelAnimationFrame(state.raf);

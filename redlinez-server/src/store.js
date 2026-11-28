@@ -168,6 +168,14 @@ function contextOf(c) {
 
 export const CLIENT_ID = /^[\w-]{8,100}$/;
 
+// A drawing in page coordinates, with the rectangle of the element it was drawn on, so the widget can show it again in place.
+function pageShapeOf(v) {
+  if (!v || typeof v !== 'object') return undefined;
+  const vp = v.viewport && typeof v.viewport === 'object' ? { w: finite(v.viewport.w), h: finite(v.viewport.h) } : undefined;
+  const out = { points: pointsOf(v.points), rect: rectOf(v.rect), anchor: rectOf(v.anchor), viewport: vp };
+  return out.points || out.rect || out.anchor ? out : undefined;
+}
+
 // The description of one element, as sent by the SDK. Only known fields, clipped.
 function targetOf(t) {
   return {
@@ -498,6 +506,7 @@ export class Store {
         n: m.n, type: m.type, status: m.status, comment: m.comment,
         target: { ...(d.target || {}), selector: m.selector || undefined, component: m.component || undefined, text: m.text || undefined },
         from: d.from || undefined,
+        pageShape: d.pageShape || undefined,
         rect: parse(m.rect, undefined), points: d.shape?.points, label: d.shape?.text, crop: m.crop_path || undefined,
         agentNote: m.agent_note || undefined, userFeedback: m.user_feedback || undefined, log: d.log || [],
       };
@@ -580,7 +589,7 @@ export class Store {
         // An arrow has two ends: the element it starts on ("from") and the one it points at (the target).
         const from = type === 'arrow' && m?.from && typeof m.from === 'object' ? { ...targetOf(m.from), selector: optStr(m.from.selector, 1000), component: optStr(m.from.component, 120), text: optStr(m.from.text, 500) } : undefined;
         marks.push({
-          n, type, status: 'open', comment: str(m?.comment, 4000).trim(), from,
+          n, type, status: 'open', comment: str(m?.comment, 4000).trim(), from, pageShape: pageShapeOf(m?.page),
           shape: { points: type === 'pen' || type === 'arrow' || type === 'text' ? pointsOf(m?.points) : undefined, text: type === 'text' ? optStr(m?.text, 300) : undefined },
           selector: optStr(t.selector, 1000), component: optStr(t.component, 120), text: optStr(t.text, 500),
           rect: rectOf(m?.rect), crop: this.#saveImage(id, `crops/mark-${n}`, crops[m?.n ?? n] ?? crops[n]), target,
@@ -636,7 +645,7 @@ export class Store {
       const ins = this.db.prepare('INSERT INTO marks (request_id, n, type, status, comment, selector, component, text, rect, crop_path, data) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
       for (const m of marks) {
         ins.run(id, m.n, m.type, m.status, m.comment, m.selector ?? null, m.component ?? null, m.text ?? null,
-          m.rect ? JSON.stringify(m.rect) : null, m.crop, JSON.stringify({ target: m.target, from: m.from, shape: m.shape, log: [] }));
+          m.rect ? JSON.stringify(m.rect) : null, m.crop, JSON.stringify({ target: m.target, from: m.from, shape: m.shape, pageShape: m.pageShape, log: [] }));
       }
       this.db.exec('COMMIT');
     } catch (e) {

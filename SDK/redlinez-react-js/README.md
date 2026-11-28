@@ -173,8 +173,14 @@ It refreshes every 15 seconds while marking, so new items appear and fixed ones 
   without any sign-in and after reloads.
 - **Signed-in team members** (below) see everything still open on the page, from everyone.
 
-Elements are found again by their selector, so the outline follows layout changes; if the element is gone, the
-position it had is used.
+What you see is what was drawn: freehand lines, arrows, boxes and text labels come back exactly as they were made
+(selected elements as an outline). Each drawing is tied to the element it was drawn on, so it moves with that element
+when the layout changes (scrolling, another screen width); if the element is gone, its page position is used.
+The element, selector and other context are for the agent, on the server.
+
+**Per page.** Marks belong to the page they were made on. In single-page apps (Next.js, React Router) the widget
+notices client-side navigation: the open marks of the new page are loaded, and your unsent marks stay on the page where
+you made them (the toolbar shows how many are elsewhere; going back brings them back).
 
 ## Signing in to Redlinez (optional)
 

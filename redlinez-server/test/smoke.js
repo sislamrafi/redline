@@ -496,7 +496,8 @@ await run('widget sign-in, team members and open marks on a page (cross-origin, 
   assert.equal((await fetch(`${base}/api/requests`, { headers: bearer })).status, 401, 'a widget token is not a dashboard sign-in');
 
   // feedback: anonymous, signed in, and a page pretending to be a Redlinez user
-  const mk = (comment, url, extra = {}) => payload({ page: { url }, marks: [{ n: 1, comment, rect: { x: 1, y: 1, w: 2, h: 2 }, target: { selector: '#x', pageRect: { x: 10, y: 20, w: 30, h: 40 } } }], ...extra });
+  const mk = (comment, url, extra = {}) => payload({ page: { url }, marks: [{ n: 1, type: 'pen', comment, rect: { x: 1, y: 1, w: 2, h: 2 }, target: { selector: '#x', pageRect: { x: 10, y: 20, w: 30, h: 40 } },
+    page: { points: [{ x: 100, y: 200 }, { x: 150.4, y: 260 }], anchor: { x: 90, y: 190, w: 200, h: 100 }, viewport: { w: 1280, h: 800 }, junk: 'x' } }], ...extra });
   const tokA = 'visitor-A-0123456789abcd';
   await req('/api/requests', { method: 'POST', body: mk('anon on pricing', `${ORIGIN}/pricing`), headers: { 'x-redlinez-reporter': tokA } });
   await req('/api/requests', { method: 'POST', body: mk('other visitor on pricing', `${ORIGIN}/pricing/`), headers: { 'x-redlinez-reporter': 'visitor-B-0123456789abcd' } });
@@ -516,6 +517,9 @@ await run('widget sign-in, team members and open marks on a page (cross-origin, 
   assert.deepEqual(anonMarks.body.marks.map((m) => m.comment), ['anon on pricing'], 'a visitor sees only their own');
   assert.equal(anonMarks.body.marks[0].selector, '#x');
   assert.deepEqual(anonMarks.body.marks[0].pageRect, { x: 10, y: 20, w: 30, h: 40 });
+  // the drawing comes back in page coordinates, with the element it was drawn on
+  assert.deepEqual(anonMarks.body.marks[0].shape, { points: [{ x: 100, y: 200 }, { x: 150, y: 260 }], anchor: { x: 90, y: 190, w: 200, h: 100 }, viewport: { w: 1280, h: 800 } });
+  assert.equal(anonMarks.body.marks[0].type, 'pen');
   const teamMarks = await req('/api/page-marks?path=/pricing', { headers: bearer }).then(json);
   assert.equal(teamMarks.body.team, true);
   assert.deepEqual(teamMarks.body.marks.map((m) => m.comment).sort(), ['anon on pricing', 'mate on pricing', 'other visitor on pricing']);
