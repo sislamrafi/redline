@@ -116,7 +116,9 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .nav a { color: var(--muted); text-decoration: none; font-weight: 600; font-size: 14px; padding: 6px 10px; border-radius: 8px; }
 .nav a:hover { background: var(--soft); color: var(--fg); }
 .nav a.on { background: var(--soft); color: var(--fg); }
-.whoami { color: var(--muted); font-size: 13px; margin-left: 10px; white-space: nowrap; }
+.whoami { color: var(--muted); font-size: 13px; margin-left: 10px; white-space: nowrap; text-decoration: none; }
+.whoami:hover { color: var(--fg); }
+#signout { margin-left: 8px; }
 
 /* ---------- pages ---------- */
 .page { max-width: 1040px; margin: 0 auto; padding: 24px 20px 80px; }
@@ -166,6 +168,7 @@ a.btn { display: inline-block; text-decoration: none; }
   .top { flex-wrap: wrap; }
   .nav { order: 9; width: 100%; margin: 4px 0 0; overflow-x: auto; }
   .whoami { display: none; }
+  #signout { margin-left: auto; }
   .page { padding: 16px 12px 60px; }
   .actions-cell { justify-content: flex-start; }
 }

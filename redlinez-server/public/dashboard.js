@@ -504,6 +504,8 @@ function renderNav() {
   $('live').hidden = false;
   document.querySelector('[data-page="users"]').hidden = !isAdmin();
   const me = state.me;
+  // Signing out makes no sense on an open local server (there is no sign-in).
+  $('signout').hidden = Boolean(me.open);
   $('whoami').textContent = me.user ? `${me.user.name || me.user.email}${me.role === 'admin' ? ' · admin' : ''}` : me.open ? 'local' : me.role === 'admin' ? 'admin token' : me.project ? `project: ${me.project.name}` : '';
 }
 
@@ -548,6 +550,7 @@ document.addEventListener('click', (e) => {
   navigate(a.getAttribute('href'));
 });
 window.addEventListener('popstate', route);
+$('signout').addEventListener('click', signOut);
 
 // ---------- boot ----------
 function live() {
