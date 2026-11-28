@@ -204,7 +204,8 @@ export function buildMcpServer({ store, auth, baseUrl, website }) {
     description:
       'Wait until a new edit request arrives (or one is approved), then return its id and summary. Returns at once if a request no agent has read yet ' +
       'is already waiting. Returns "none" after the timeout; call it again to keep waiting. Use it in a loop to fix feedback in real time.',
-    inputSchema: { timeout_seconds: z.number().int().min(1).max(300).default(50), website: WEBSITE },
+    // At most 90 s: proxies such as Cloudflare end requests after 100 s. Call again to keep waiting.
+    inputSchema: { timeout_seconds: z.number().int().min(1).max(90).default(50), website: WEBSITE },
     annotations: { readOnlyHint: true },
   }, async ({ timeout_seconds, website: w }, extra) => {
     const ids = scope(w);

@@ -25,12 +25,14 @@ const HELP = `redlinez-server ${VERSION}
   redlinez-server user key <email>    make a new API key for an account (the old one stops working)
   redlinez-server project add <name>  create a website  [--owner email] [--domain example.com,…] [--mode dev|team|public|off] [--limit N] [--invite token]
   redlinez-server project list        list websites with their keys
+  redlinez-server backup <file.db>    consistent copy of the database (safe while running); copy the images folder too
 
 Environment:
   REDLINEZ_PORT (4480)   REDLINEZ_HOST (127.0.0.1)   REDLINEZ_DATA_DIR (~/.redlinez/server)
   REDLINEZ_ADMIN_TOKEN   required when listening on anything but localhost
   REDLINEZ_REQUIRE_KEY   REDLINEZ_MONTHLY_LIMIT   REDLINEZ_RATE_PER_MINUTE   REDLINEZ_IP_MODE (store|hash|off)
-  REDLINEZ_TRUST_PROXY   REDLINEZ_PUBLIC_URL      REDLINEZ_SIGNUP (closed|open)   see README.md`;
+  REDLINEZ_TRUST_PROXY   REDLINEZ_PUBLIC_URL      REDLINEZ_ALLOW_SIGNUP (true|false)
+  REDLINEZ_MAX_WEBSITES_PER_USER   REDLINEZ_IMAGE_RETENTION_DAYS   REDLINEZ_SERVER_NAME   see README.md`;
 
 const printProject = (p, owner) => console.log(
   `${p.name}  (${p.id})${owner ? `  owner: ${owner}` : ''}\n  project key (public, goes in the app):   ${p.key}\n  secret (private, for dashboard and MCP): ${p.secret}\n` +
@@ -41,6 +43,17 @@ if (args.includes('--help') || args.includes('-h')) {
   console.log(HELP);
 } else if (args.includes('--version') || args.includes('-v')) {
   console.log(VERSION);
+} else if (args[0] === 'backup') {
+  const store = new Store(loadConfig());
+  try {
+    if (!args[1]) throw new Error('Usage: redlinez-server backup <file.db>');
+    console.log(`Database copied to ${store.backup(args[1])}`);
+  } catch (e) {
+    console.error(e.message);
+    process.exitCode = 1;
+  } finally {
+    store.close();
+  }
 } else if (args[0] === 'user') {
   const store = new Store(loadConfig());
   const { randomBytes } = await import('node:crypto');

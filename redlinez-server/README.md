@@ -211,7 +211,10 @@ their user id (`X-Redlinez-User` and `X-Redlinez-Signature`), what they sent fro
 | `REDLINEZ_MAX_BODY_BYTES` | 25 MB | Largest submission accepted |
 | `REDLINEZ_TRUST_PROXY` | off | Read the client IP from `X-Forwarded-For` |
 | `REDLINEZ_PUBLIC_URL` | | The URL people use, shown in the dashboard and to agents |
-| `REDLINEZ_SIGNUP` | `closed` | `open` lets anyone create an account on the dashboard (a free tier) |
+| `REDLINEZ_ALLOW_SIGNUP` | `false` | `true` shows "Create account" on the sign-in page, so anyone can use this server for their own websites and agents (`REDLINEZ_SIGNUP=open` also works) |
+| `REDLINEZ_MAX_WEBSITES_PER_USER` | `0` (no limit) | Websites each non-admin account may create |
+| `REDLINEZ_IMAGE_RETENTION_DAYS` | `0` (keep) | Screenshots older than this are deleted daily; the feedback itself stays |
+| `REDLINEZ_SERVER_NAME` | `Redlinez` | Name shown on the sign-in page |
 
 ## HTTP API
 
@@ -237,6 +240,18 @@ For the dashboard and your own tools (token required when one is set):
 | `GET /api/events` | Server-sent events for live updates |
 | `GET /files/:id/annotated.webp` | Stored images |
 | `GET`, `POST /api/projects` | Admin only |
+
+## Running it in production
+
+A setup that has run on a small Linux server behind nginx and Cloudflare:
+
+- Run it as its own system user under systemd, with `REDLINEZ_HOST=127.0.0.1` and nginx in front for HTTPS.
+- Set `REDLINEZ_ADMIN_TOKEN`, `REDLINEZ_PUBLIC_URL=https://your.domain`, `REDLINEZ_TRUST_PROXY=1`, and if others may use it,
+  `REDLINEZ_ALLOW_SIGNUP=true` with `REDLINEZ_MAX_WEBSITES_PER_USER` and `REDLINEZ_MONTHLY_LIMIT`. `REDLINEZ_IP_MODE=hash` keeps no raw IPs.
+- nginx: `client_max_body_size 30m` (screenshots), `proxy_buffering off` (live events and MCP responses stream),
+  `proxy_read_timeout 120s` (the agent's `wait_for_edit_request` waits up to 90 s).
+- Back up with `redlinez-server backup /path/redlinez-$(date +%F).db` from a daily timer, plus the `images` folder if you keep screenshots.
+- Create your own admin account once: `redlinez-server user add you@example.com --admin`.
 
 ## Database
 

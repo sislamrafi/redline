@@ -545,4 +545,47 @@ await run('widget sign-in, team members and open marks on a page (cross-origin, 
   await req('/api/widget/logout', { method: 'POST', headers: bearer });
 });
 
+await run('production settings: sign-up switch, website limit, retention, backup', {
+  REDLINEZ_ADMIN_TOKEN: 'admin-secret', REDLINEZ_RATE_PER_MINUTE: '0', REDLINEZ_ALLOW_SIGNUP: 'true', REDLINEZ_MAX_WEBSITES_PER_USER: '1', REDLINEZ_SERVER_NAME: 'Redlinez Cloud',
+}, async (app, base) => {
+  const server = await fetch(`${base}/api/server`).then(json);
+  assert.equal(server.body.signup, 'open', 'REDLINEZ_ALLOW_SIGNUP=true opens sign-up');
+  assert.equal(server.body.serverName, 'Redlinez Cloud');
+  assert.equal((await fetch(`${base}/signup`)).status, 200);
+  const up = await fetch(`${base}/api/signup`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'new@example.com', password: 'a good password' }) });
+  assert.equal(up.status, 201);
+  const cookie = up.headers.get('set-cookie').split(';')[0];
+  const mk = (name) => fetch(`${base}/api/projects`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify({ name, domains: ['a.example'] }) });
+  assert.equal((await mk('First')).status, 201);
+  const second = await mk('Second');
+  assert.equal(second.status, 403, 'one website per account on this server');
+  assert.match((await second.json()).error, /allows 1 website/);
+  assert.equal((await fetch(`${base}/api/projects`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer admin-secret' }, body: '{"name":"Admin site"}' })).status, 201, 'admins are not limited');
+
+  // screenshot retention: old images go, the feedback stays
+  const local = app.store.createProject({ name: 'R' });
+  const r = app.store.createRequest(local, payload(), {});
+  app.store.db.prepare("UPDATE requests SET created_at = '2020-01-01T00:00:00.000Z' WHERE id = ?").run(r.id);
+  assert.equal(app.store.pruneImages(30), 1);
+  const after = app.store.getRequest(r.id);
+  assert.equal(after.image, null);
+  assert.equal(after.marks.length, 2);
+  assert.ok(!fs.existsSync(path.join(app.config.dataDir, 'images', r.id)));
+  assert.equal(app.store.pruneImages(30), 0, 'nothing left to prune');
+
+  // backup while running
+  const file = path.join(app.config.dataDir, 'backup', 'copy.db');
+  app.store.backup(file);
+  const { DatabaseSync } = await import('node:sqlite');
+  const copy = new DatabaseSync(file);
+  assert.ok(copy.prepare('SELECT COUNT(*) AS c FROM users').get().c >= 1);
+  copy.close();
+  assert.throws(() => app.store.backup(file), /already exists/);
+});
+
+await run('sign-up stays closed unless switched on', { REDLINEZ_ADMIN_TOKEN: 'admin-secret', REDLINEZ_ALLOW_SIGNUP: 'false' }, async (app, base) => {
+  assert.equal((await fetch(`${base}/api/server`).then(json)).body.signup, 'closed');
+  assert.equal((await post(`${base}/api/signup`, { email: 'x@example.com', password: 'a good password' })).status, 403);
+});
+
 console.log('all good');

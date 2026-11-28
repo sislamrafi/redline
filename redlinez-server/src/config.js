@@ -31,7 +31,14 @@ export function loadConfig(env = process.env, overrides = {}) {
     monthlyLimit: num(env.REDLINEZ_MONTHLY_LIMIT, 0),
     publicUrl: (env.REDLINEZ_PUBLIC_URL || '').replace(/\/+$/, ''),
     // 'open' lets anyone create an account on the dashboard (a hosted free tier); 'closed' = accounts only via the CLI or the admin.
-    signup: env.REDLINEZ_SIGNUP === 'open' ? 'open' : 'closed',
+    // REDLINEZ_ALLOW_SIGNUP=true (or REDLINEZ_SIGNUP=open): anyone can create an account on this server and use it
+    // for their own websites and agents. Otherwise only accounts made by an admin can sign in.
+    signup: bool(env.REDLINEZ_ALLOW_SIGNUP) || env.REDLINEZ_SIGNUP === 'open' ? 'open' : 'closed',
+    // Limits for accounts that are not admins (0 = no limit).
+    maxWebsitesPerUser: num(env.REDLINEZ_MAX_WEBSITES_PER_USER, 0),
+    // Screenshots older than this many days are deleted (the feedback itself is kept). 0 = keep forever.
+    imageRetentionDays: num(env.REDLINEZ_IMAGE_RETENTION_DAYS, 0),
+    serverName: env.REDLINEZ_SERVER_NAME || 'Redlinez',
     ...overrides,
   };
   cfg.isLoopback = LOOPBACK.has(cfg.host);

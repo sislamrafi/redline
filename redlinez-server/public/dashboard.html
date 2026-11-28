@@ -32,8 +32,12 @@
 
   <form id="login" class="login" hidden>
     <img src="/logo.svg" alt="" width="48" height="48">
-    <h1>Redlinez</h1>
-    <p>Sign in to see the feedback for your websites.</p>
+    <h1 id="server-name">Redlinez</h1>
+    <p id="login-lead">Sign in to see the feedback for your websites.</p>
+    <div id="auth-tabs" class="auth-tabs" role="tablist" hidden>
+      <button type="button" class="on" data-auth="signin" role="tab" aria-selected="true">Sign in</button>
+      <button type="button" data-auth="signup" role="tab" aria-selected="false">Create account</button>
+    </div>
     <input id="name" type="text" autocomplete="name" placeholder="Your name" aria-label="Your name" hidden>
     <input id="email" type="email" autocomplete="email" placeholder="Email" aria-label="Email">
     <input id="password" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password">
@@ -44,6 +48,7 @@
       <input id="token" type="password" autocomplete="off" placeholder="Admin token, project secret or API key" aria-label="Token">
     </details>
     <p id="login-error" class="error" role="alert"></p>
+    <p class="fine">Redlinez: people mark what should change on your website, your AI agent fixes it. <a href="https://redlinez.dev" target="_blank" rel="noopener">redlinez.dev</a></p>
   </form>
 
   <main id="page" class="page" hidden></main>

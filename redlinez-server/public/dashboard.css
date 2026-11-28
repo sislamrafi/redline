@@ -169,3 +169,9 @@ a.btn { display: inline-block; text-decoration: none; }
   .page { padding: 16px 12px 60px; }
   .actions-cell { justify-content: flex-start; }
 }
+
+.auth-tabs { display: flex; background: var(--soft); border-radius: 10px; padding: 3px; gap: 3px; }
+.auth-tabs button { flex: 1; border: 0; background: transparent; color: var(--muted); font: inherit; font-weight: 600; padding: 7px; border-radius: 8px; cursor: pointer; }
+.auth-tabs button.on { background: var(--surface); color: var(--fg); box-shadow: 0 1px 3px rgb(0 0 0 / .12); }
+.login .fine { font-size: 12px; margin-top: 10px; }
+.login input { width: 100%; }

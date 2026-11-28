@@ -739,6 +739,27 @@ export class Store {
     return out;
   }
 
+  /** Delete screenshots of requests older than `days`; the feedback text and status stay. Returns how many were cleaned. */
+  pruneImages(days) {
+    if (!(days > 0)) return 0;
+    const before = new Date(Date.now() - days * 864e5).toISOString();
+    const rows = this.db.prepare('SELECT id FROM requests WHERE created_at < ? AND (screenshot_path IS NOT NULL OR annotated_path IS NOT NULL)').all(before);
+    for (const { id } of rows) {
+      fs.rmSync(path.join(this.imagesDir, id), { recursive: true, force: true });
+      this.db.prepare('UPDATE requests SET screenshot_path = NULL, annotated_path = NULL WHERE id = ?').run(id);
+      this.db.prepare('UPDATE marks SET crop_path = NULL WHERE request_id = ?').run(id);
+    }
+    return rows.length;
+  }
+
+  /** A consistent copy of the database (safe while the server runs). Images are files: copy the images folder alongside. */
+  backup(file) {
+    if (fs.existsSync(file)) throw new Error(`${file} already exists`);
+    fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
+    this.db.prepare('VACUUM INTO ?').run(path.resolve(file));
+    return path.resolve(file);
+  }
+
   deleteRequest(id) {
     const r = this.getRequest(id);
     if (!r) return false;

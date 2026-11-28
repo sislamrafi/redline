@@ -510,6 +510,7 @@ function navigate(path) {
 }
 
 async function route() {
+  if (location.pathname === '/signup') history.replaceState(null, '', '/websites');
   const p = location.pathname;
   const name = p === '/' ? 'feedback' : p.startsWith('/websites') ? 'websites' : p.slice(1);
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.page === name));
@@ -569,7 +570,12 @@ async function boot() {
     if (e.status !== 401) { document.body.append(h('p', { class: 'empty' }, e.message)); return; }
     $('login').hidden = false;
     const server = await api('/api/server').catch(() => ({}));
-    if (server.signup === 'open') $('signup-link').hidden = false;
+    if (server.serverName) { $('server-name').textContent = server.serverName; document.title = server.serverName; }
+    if (server.signup === 'open') {
+      $('auth-tabs').hidden = false;
+      $('login-lead').textContent = 'Collect visual feedback from your websites and let your AI agent fix it. Free to start.';
+      if (location.hash === '#signup' || location.pathname === '/signup') setAuthMode(true);
+    }
     $('email').focus();
     return;
   }
@@ -601,12 +607,21 @@ $('login').addEventListener('submit', async (e) => {
     location.reload();
   } catch (err) { $('login-error').textContent = err.message; }
 });
-$('signup-link').addEventListener('click', () => {
-  signingUp = !signingUp;
-  $('name').hidden = !signingUp;
-  $('login-submit').textContent = signingUp ? 'Create account' : 'Sign in';
-  $('signup-link').textContent = signingUp ? 'I have an account' : 'Create an account';
-});
+function setAuthMode(up) {
+  signingUp = up;
+  $('name').hidden = !up;
+  $('password').autocomplete = up ? 'new-password' : 'current-password';
+  $('password').placeholder = up ? 'Password (at least 8 characters)' : 'Password';
+  $('login-submit').textContent = up ? 'Create account' : 'Sign in';
+  $('login-error').textContent = '';
+  document.querySelectorAll('#auth-tabs button').forEach((b) => {
+    const on = (b.dataset.auth === 'signup') === up;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+}
+document.querySelectorAll('#auth-tabs button').forEach((b) => b.addEventListener('click', () => setAuthMode(b.dataset.auth === 'signup')));
+$('signup-link').addEventListener('click', () => setAuthMode(!signingUp));
 window.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || /^(input|textarea|select)$/i.test(e.target.localName) || $('app').hidden) return;
   const t = TABS.find((x) => x.key === e.key);

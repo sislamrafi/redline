@@ -432,6 +432,9 @@ export function createApp(overrides = {}, env = process.env) {
         // Limits are the server owner's business: an account cannot raise its own.
         const fields = pick(body);
         if (auth.role === 'user') delete fields.monthlyLimit;
+        if (auth.role === 'user' && config.maxWebsitesPerUser > 0 && store.listProjects({ ownerId: auth.user.id }).length >= config.maxWebsitesPerUser) {
+          throw new HttpError(403, `This server allows ${config.maxWebsitesPerUser} website${config.maxWebsitesPerUser === 1 ? '' : 's'} per account. Delete one or ask the server owner.`);
+        }
         let ownerId = auth.role === 'user' ? auth.user.id : auth.user?.id || null;
         if (auth.role === 'admin' && body.ownerEmail) {
           const owner = store.getUserByEmail(body.ownerEmail);
@@ -529,7 +532,7 @@ export function createApp(overrides = {}, env = process.env) {
     if (p.startsWith('/api/widget/')) return widgetAuth(req, res, url);
     if (p === '/api/page-marks' && req.method === 'GET') return pageMarks(req, res, url);
 
-    const page = /^\/(websites(\/[\w-]+)?|account|users)\/?$/.test(p) ? '/' : p;
+    const page = /^\/(websites(\/[\w-]+)?|account|users|signup)\/?$/.test(p) ? '/' : p;
     if (STATIC[page] && req.method === 'GET') {
       const [name, type] = STATIC[page];
       res.writeHead(200, {
@@ -565,7 +568,7 @@ export function createApp(overrides = {}, env = process.env) {
       return send(res, 200, { ok: true }, setCookie('', 0));
     }
     if (p === '/api/server' && req.method === 'GET') {
-      return send(res, 200, { name: 'redlinez-server', version: VERSION, signup: config.signup, open: config.open });
+      return send(res, 200, { name: 'redlinez-server', version: VERSION, signup: config.signup, open: config.open, serverName: config.serverName });
     }
 
     const auth = authOf(req, url);
@@ -586,12 +589,21 @@ export function createApp(overrides = {}, env = process.env) {
     });
   });
 
+  // Screenshot retention: once at start, then daily.
+  let pruneTimer = null;
+  if (config.imageRetentionDays > 0) {
+    const prune = () => { try { const n = store.pruneImages(config.imageRetentionDays); if (n) console.log(`[redlinez-server] removed screenshots of ${n} old request(s)`); } catch (e) { console.error('[redlinez-server] pruning failed', e); } };
+    setTimeout(prune, 5000).unref();
+    pruneTimer = setInterval(prune, 864e5);
+    pruneTimer.unref();
+  }
+
   return {
     config, store, server,
     listen: () => new Promise((resolve, reject) => {
       server.once('error', reject);
       server.listen(config.port, config.host, () => { config.port = server.address().port; resolve(server); });
     }),
-    close: () => new Promise((resolve) => { server.closeAllConnections?.(); server.close(() => { store.close(); resolve(); }); }),
+    close: () => new Promise((resolve) => { clearInterval(pruneTimer); server.closeAllConnections?.(); server.close(() => { store.close(); resolve(); }); }),
   };
 }
