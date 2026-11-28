@@ -599,4 +599,31 @@ await run('sign-up stays closed unless switched on', { REDLINEZ_ADMIN_TOKEN: 'ad
   assert.equal((await post(`${base}/api/signup`, { email: 'x@example.com', password: 'a good password' })).status, 403);
 });
 
+await run('allowed origins: aliases, any-port localhost, clear refusal', { REDLINEZ_ADMIN_TOKEN: 'admin-secret', REDLINEZ_RATE_PER_MINUTE: '0' }, async (app, base) => {
+  const { originsForDomains, originAllowed } = await import('../src/store.js');
+  assert.deepEqual(originsForDomains(['airvila.technyx.ai', 'staging.airvila.technyx.ai', 'localhost', 'http://localhost:3000', 'http://127.0.0.1:*']),
+    ['https://airvila.technyx.ai', 'https://staging.airvila.technyx.ai', 'http://localhost:*', 'http://localhost:3000', 'http://127.0.0.1:*']);
+  const list = originsForDomains(['example.com', 'http://localhost:*']);
+  assert.ok(originAllowed(list, 'http://localhost:5173'));
+  assert.ok(originAllowed(list, 'http://localhost'));
+  assert.ok(!originAllowed(list, 'http://localhost.evil.com:80'), 'a host that only starts with localhost does not match');
+  assert.ok(!originAllowed(list, 'https://localhost:3000'), 'the scheme must match');
+  assert.ok(originAllowed(list, 'https://www.example.com'));
+  assert.ok(!originAllowed(list, 'https://evil.example.com'));
+  assert.throws(() => originsForDomains(Array.from({ length: 51 }, (_, i) => `site${i}.example.com`)), /At most 50/);
+
+  const owner = app.store.createUser({ email: 'o@example.com', password: 'owner password' });
+  const site = app.store.createProject({ name: 'Airvila', ownerId: owner.user.id, domains: ['airvila.technyx.ai'] });
+  const cfg = (origin) => fetch(`${base}/api/config?key=${site.key}`, { headers: { origin } });
+  const refused = await cfg('http://localhost:3000');
+  assert.equal(refused.status, 403);
+  assert.match((await refused.json()).error, /not allowed for the website "Airvila"\. Add it on .* → Websites → Airvila → Allowed origins/);
+  // the owner adds aliases from their own panel
+  const patched = await fetch(`${base}/api/projects/${site.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json', authorization: `Bearer ${owner.apiKey}` },
+    body: JSON.stringify({ domains: [...site.allowedOrigins, 'http://localhost:*', 'https://staging.airvila.technyx.ai'] }) }).then(json);
+  assert.equal(patched.status, 200);
+  for (const o of ['http://localhost:3000', 'http://localhost:5173', 'https://staging.airvila.technyx.ai', 'https://airvila.technyx.ai']) assert.equal((await cfg(o)).status, 200, o);
+  assert.equal((await cfg('https://other.example')).status, 403);
+});
+
 console.log('all good');

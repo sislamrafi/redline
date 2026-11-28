@@ -122,6 +122,7 @@ amount (10%, at least 5 requests) and tells the SDK the limit was reached. After
 | Page | What is on it |
 | --- | --- |
 | **Feedback** | Every request with tabs *To do*, *Confirm* (an agent says it is fixed), *Approve* (public-mode feedback no agent may see yet), *Done* and *All*, with counts (keys 1–5). Each request shows the screenshot, crops and per-mark context, with Confirm fixed / Reopen / Won't fix |
+| **Allowed origins** | On each website's page: every origin that may use its project key (live domain, www, staging, previews, `http://localhost:3000`), added and removed by the owner or an admin. `http://localhost:*` allows any port; a plain domain also allows `www.`. Pages elsewhere are refused with a message saying where to add them |
 | **Websites** | A table of websites with domains, owner, mode, usage this month against the limit, to do and to confirm. Each website has its own page: usage, settings (name, domains, mode, team invite, and for admins the monthly limit and owner), the `.env` lines, the agent command pinned to that website, the project key and secret with "make a new one", and delete |
 | **Account** | Profile, password change, your API key (make a new one), sign-ins and "sign out everywhere else" |
 | **Users** | Admins only: create accounts (with a generated password), change roles, reset passwords, make new API keys, disable and delete |

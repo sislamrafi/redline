@@ -124,19 +124,37 @@ export function originsForDomains(domains) {
   const list = (Array.isArray(domains) ? domains : String(domains || '').split(/[\s,]+/)).map((d) => String(d).trim()).filter(Boolean);
   if (!list.length) return '*';
   const out = new Set();
-  for (const d of list.slice(0, 20)) {
+  if (list.length > 50) throw new HttpError(400, 'At most 50 allowed origins per website');
+  for (const d of list) {
+    // "http://localhost:*": that host on any port (handy for local development servers).
+    const anyPort = /^(https?):\/\/([a-z0-9.-]+|\[[0-9a-f:]+\]):\*$/i.exec(d);
+    if (anyPort) { out.add(`${anyPort[1].toLowerCase()}://${anyPort[2].toLowerCase()}:*`); continue; }
     if (/^https?:\/\//i.test(d)) {
       try { out.add(new URL(d).origin); } catch { throw new HttpError(400, `Not a valid origin: ${d}`); }
       continue;
     }
     const host = d.replace(/\/.*$/, '').toLowerCase();
+    // A bare "localhost" or "127.0.0.1" means any port on it, over http.
+    if (host === 'localhost' || host === '127.0.0.1') { out.add(`http://${host}:*`); continue; }
     if (!/^[a-z0-9.-]+(:\d+)?$/.test(host) || !host.includes('.') && !host.startsWith('localhost')) throw new HttpError(400, `Not a valid domain: ${d}`);
-    if (host.startsWith('localhost')) { out.add(`http://${host}`); continue; }
+    if (host.startsWith('localhost') || host.startsWith('127.0.0.1')) { out.add(`http://${host}`); continue; }
     out.add(`https://${host}`);
     // example.com also allows www.example.com; a subdomain (blog.example.com) is taken as it is.
     if (!host.startsWith('www.') && host.replace(/:\d+$/, '').split('.').length === 2) out.add(`https://www.${host}`);
   }
   return [...out];
+}
+
+/** Is this page origin on a website's list? Entries are exact origins, or "scheme://host:*" for any port. */
+export function originAllowed(allowed, origin) {
+  if (allowed === '*') return true;
+  if (!origin) return false;
+  return allowed.some((a) => {
+    if (a === origin) return true;
+    if (!a.endsWith(':*')) return false;
+    const base = a.slice(0, -2);
+    return origin === base || (origin.startsWith(`${base}:`) && /^\d+$/.test(origin.slice(base.length + 1)));
+  });
 }
 
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : v == null ? '' : String(v).slice(0, max));

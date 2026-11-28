@@ -280,13 +280,16 @@ async function pageWebsites(flash) {
     flash,
     section('Add a website',
       form(async (f) => {
-        const r = await api('/api/projects', { method: 'POST', body: { name: f.get('name'), domains: String(f.get('domains')).split(/[\s,]+/).filter(Boolean), ...(isAdmin() && f.get('owner') ? { ownerEmail: f.get('owner') } : {}) } });
+        const domains = String(f.get('domains')).split(/[\s,]+/).filter(Boolean);
+        if (f.get('dev') && domains.length) domains.push('http://localhost:*');
+        const r = await api('/api/projects', { method: 'POST', body: { name: f.get('name'), domains, ...(isAdmin() && f.get('owner') ? { ownerEmail: f.get('owner') } : {}) } });
         navigate(`/websites/${r.project.id}`);
       },
       h('div', { class: 'row' },
         field('Name', h('input', { name: 'name', required: true, placeholder: 'Ledgerly' })),
-        field('Domains', h('input', { name: 'domains', placeholder: 'ledgerly.com, http://localhost:3000' }), 'Only pages on these can send feedback. A domain also allows www.'),
+        field('Domains', h('input', { name: 'domains', placeholder: 'ledgerly.com' }), 'Only pages on these can send feedback. A domain also allows www. More can be added later.'),
         isAdmin() && field('Owner (email)', h('input', { name: 'owner', type: 'email', placeholder: me.user?.email || 'leave empty' }))),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'dev', checked: true }), ' Also allow localhost on any port, for development'),
       h('button', { class: 'btn primary', type: 'submit' }, 'Add website'))),
     projects.length > 0 && h('p', { class: 'muted' }, 'The project key goes in your app\'s .env (it is public). Click a website for the full setup, its team and the agent command.'),
     section(`All websites (${projects.length})`,
@@ -295,6 +298,40 @@ async function pageWebsites(flash) {
           h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', {}, 'Domains'), isAdmin() && h('th', {}, 'Owner'), h('th', {}, 'Project key'), h('th', {}, 'Mode'), h('th', { class: 'num' }, 'This month'), h('th', { class: 'num' }, 'To do'), h('th', { class: 'num' }, 'Confirm'), h('th', {}, 'Last feedback'))),
           h('tbody', {}, rows)))
         : h('p', { class: 'muted' }, 'No websites yet. Add one above to get its project key.')));
+}
+
+// ---------- allowed origins (CORS) of a website ----------
+// Pages on these origins may use the website's project key. Several per website (aliases): the live domain,
+// www, staging, preview deployments, local development servers.
+function originsSection(p, reload) {
+  const list = p.allowedOrigins === '*' ? [] : p.allowedOrigins.slice();
+  const save = async (next) => {
+    await api(`/api/projects/${p.id}`, { method: 'PATCH', body: { domains: next } });
+    reload();
+  };
+  const add = async (value) => {
+    const v = String(value || '').trim();
+    if (!v) return;
+    try { await save([...list, ...v.split(/[\s,]+/).filter(Boolean)]); } catch (e) { alert(e.message); }
+  };
+  const input = h('input', { name: 'origin', placeholder: 'https://staging.example.com, example.com or http://localhost:*', 'aria-label': 'Origin to allow' });
+  const quick = (label, value) => !list.includes(value) && h('button', { class: 'btn small', type: 'button', onclick: () => add(value) }, `+ ${label}`);
+  return section('Allowed origins (CORS)',
+    h('p', { class: 'muted' }, 'Only pages on these origins can use this website\'s project key. Add every place the app runs: the live domain, www, staging, preview deployments and your local dev server.'),
+    list.length
+      ? h('ul', { class: 'origins' }, list.map((o) => h('li', {},
+        h('code', {}, o), o.endsWith(':*') && h('span', { class: 'muted' }, 'any port'),
+        h('button', { class: 'btn small danger', type: 'button', 'aria-label': `Remove ${o}`, onclick: async () => {
+          if (list.length === 1 && !confirm('Remove the last origin? With none, any website can use this key.')) return;
+          if (list.length > 1 && !confirm(`Stop accepting feedback from ${o}?`)) return;
+          try { await save(list.filter((x) => x !== o)); } catch (e) { alert(e.message); }
+        } }, 'Remove'))))
+      : notice('warn', 'No origins: any website can use this project key. Add at least your live domain.'),
+    form(async (f, el) => { await add(f.get('origin')); el.reset(); },
+      h('div', { class: 'row' }, h('label', { class: 'field' }, h('span', {}, 'Add an origin'), input,
+        h('small', {}, 'A full origin (https://staging.example.com, http://localhost:3000), a domain (example.com also allows www) or http://localhost:* for any port.')),
+        h('button', { class: 'btn', type: 'submit' }, 'Add'))),
+    h('div', { class: 'row quick' }, quick('localhost, any port', 'http://localhost:*'), quick('http://localhost:3000', 'http://localhost:3000'), quick('127.0.0.1, any port', 'http://127.0.0.1:*')));
 }
 
 // ---------- page: one website ----------
@@ -315,16 +352,15 @@ async function pageWebsite(id) {
       stat('for the agent', st.todo), stat('to confirm', st.review, st.review > 0), stat('to approve', st.unapproved, st.unapproved > 0),
       stat('last feedback', st.lastAt ? ago(st.lastAt) : 'never')),
     h('p', {}, h('a', { href: `/?website=${p.id}`, 'data-nav': '', class: 'btn' }, 'Open this website\'s feedback →')),
+    canEdit && originsSection(p, reload),
     canEdit && section('Settings',
       form(async (f) => {
-        const body = { name: f.get('name'), domains: String(f.get('domains')).split(/[\s,]+/).filter(Boolean), mode: f.get('mode') || null, inviteToken: f.get('invite') || null };
+        const body = { name: f.get('name'), mode: f.get('mode') || null, inviteToken: f.get('invite') || null };
         if (isAdmin()) { body.monthlyLimit = f.get('limit'); body.ownerEmail = f.get('owner'); }
         await api(`/api/projects/${p.id}`, { method: 'PATCH', body });
         reload();
       },
       field('Name', h('input', { name: 'name', value: p.name, required: true })),
-      field('Domains', h('textarea', { name: 'domains', rows: 3, placeholder: 'ledgerly.com\nhttp://localhost:3000' }, domains),
-        'One per line. "example.com" allows https://example.com and https://www.example.com. Empty = any website.'),
       h('div', { class: 'row' },
         field('Mode', h('select', { name: 'mode' }, [['', 'Chosen by the app'], ['team', 'Team: invited people'], ['public', 'Public: anyone, with approval'], ['off', 'Off']]
           .map(([v, t]) => h('option', { value: v, selected: (p.mode || '') === v }, t))), 'Overrides NEXT_PUBLIC_REDLINEZ_MODE in the app.'),

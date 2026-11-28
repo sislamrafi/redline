@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { loadConfig, assertSafe } from './config.js';
-import { Store, HttpError, MODES, MIME_BY_EXT, CLIENT_ID } from './store.js';
+import { Store, HttpError, MODES, MIME_BY_EXT, CLIENT_ID, originAllowed } from './store.js';
 import { verifyUserSignature } from './identity.js';
 import { buildMcpServer, VERSION } from './mcp.js';
 
@@ -135,9 +135,10 @@ export function createApp(overrides = {}, env = process.env) {
     return store.defaultProject();
   }
   function checkOrigin(req, project) {
-    if (project.allowedOrigins === '*') return;
     const origin = req.headers.origin;
-    if (!origin || !project.allowedOrigins.includes(origin)) throw new HttpError(403, `Origin ${origin || '(none)'} is not allowed for this project`);
+    if (originAllowed(project.allowedOrigins, origin)) return;
+    throw new HttpError(403, `Origin ${origin || '(none)'} is not allowed for the website "${project.name}". ` +
+      `Add it on ${config.baseUrl} → Websites → ${project.name} → Allowed origins.`);
   }
   const publicProject = (p) => ({ id: p.id, name: p.name, key: p.key, mode: p.mode, allowedOrigins: p.allowedOrigins, monthlyLimit: p.monthlyLimit, createdAt: p.createdAt, hasInvite: Boolean(p.inviteToken), ownerId: p.ownerId });
 
