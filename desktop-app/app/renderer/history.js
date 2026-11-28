@@ -1,4 +1,4 @@
-// Redline — History window.
+// Redlinez — History window.
 // Left: requests by tab, each with a one-click quick action (and a menu to pick a different one).
 // Right: the selected request — preview, every mark with its status and the agent's note,
 // and a timeline of what happened when (you saved it, the agent picked it up, fixed each mark, you confirmed).
@@ -37,10 +37,10 @@ const TAB_ACTIONS = {
   all: ['delete', 'done', 'reopen'],
 };
 const quickFor = (tab) => {
-  try { const k = localStorage.getItem(`redline.quick.${tab}`); if (TAB_ACTIONS[tab].includes(k)) return k; } catch {}
+  try { const k = localStorage.getItem(`redlinez.quick.${tab}`); if (TAB_ACTIONS[tab].includes(k)) return k; } catch {}
   return TAB_ACTIONS[tab][0];
 };
-const setQuick = (tab, k) => { try { localStorage.setItem(`redline.quick.${tab}`, k); } catch {} };
+const setQuick = (tab, k) => { try { localStorage.setItem(`redlinez.quick.${tab}`, k); } catch {} };
 
 const state = { list: [], tab: 'active', sel: null, query: '', detail: null, pendingDelete: new Map() };
 
@@ -260,7 +260,7 @@ function renderDetail(d, { keepScroll = false } = {}) {
   const el = $('#detail');
   if (!d) {
     el.innerHTML = `<div class="empty-detail"><img src="../assets/logo-dark.svg" alt="" width="72" height="72"><p>No request selected.</p>
-      <p class="dim">Press <kbd>⌥⇧M</kbd> anywhere to mark up your screen, then type <kbd>/redline</kbd> in Claude Code (or ask your agent to “apply my latest Redline”).</p></div>`;
+      <p class="dim">Press <kbd>⌥⇧M</kbd> anywhere to mark up your screen, then type <kbd>/redlinez</kbd> in Claude Code (or ask your agent to “apply my latest Redlinez”).</p></div>`;
     return;
   }
   const r = d.request, top = el.scrollTop;
@@ -293,7 +293,7 @@ function renderDetail(d, { keepScroll = false } = {}) {
         <h2><span class="grow">Marks</span>${unfinished ? `<span>${unfinished} still with the agent</span>` : ''}</h2>
         <div class="marks">${r.marks.map((m) => markRow(r, m)).join('')}</div>
       </div>
-      ${unfinished ? `<div class="prompt-box"><code>/redline</code><span>Type this in Claude Code, or ask any agent to “apply my latest Redline”.</span><button class="btn" data-copy="/redline">Copy</button></div>` : ''}
+      ${unfinished ? `<div class="prompt-box"><code>/redlinez</code><span>Type this in Claude Code, or ask any agent to “apply my latest Redlinez”.</span><button class="btn" data-copy="/redlinez">Copy</button></div>` : ''}
       <div class="sec"><h2>Activity</h2><ul class="timeline">${timeline(r, d.seenAt)}</ul></div>
     </div>`;
   if (keepScroll) el.scrollTop = top;
@@ -372,7 +372,7 @@ function timeline(r, seenAt) {
       items.push({ at: h.at, cls: h.status === 'done' ? 'ok' : h.by, what, sub: h.note && !['Marked done in History', 'Reopened in History'].includes(h.note) ? h.note : '' });
     }
   }
-  if (!seenAt && ACTIVE.includes(r.status)) items.push({ at: null, cls: '', what: 'Waiting for an agent', sub: 'Type /redline in Claude Code to start.' });
+  if (!seenAt && ACTIVE.includes(r.status)) items.push({ at: null, cls: '', what: 'Waiting for an agent', sub: 'Type /redlinez in Claude Code to start.' });
   return items.map((it) => `<li class="${it.cls}"><div class="what">${esc(it.what)}${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</div>
     <div class="when">${it.at ? `<b>${clock(it.at)}</b>${it.at !== r.createdAt ? `+${dur(r.createdAt, it.at)}` : day(it.at)}` : ''}</div></li>`).join('');
 }
@@ -382,7 +382,7 @@ $('#detail').addEventListener('click', async (e) => {
   const id = d.request.id;
   const ext = e.target.closest('[data-ext]'); if (ext) { e.preventDefault(); window.open(ext.href, '_blank'); return; }
   const copy = e.target.closest('[data-copy]');
-  if (copy) { try { await navigator.clipboard.writeText(copy.dataset.copy); toast('Copied /redline'); } catch {} return; }
+  if (copy) { try { await navigator.clipboard.writeText(copy.dataset.copy); toast('Copied /redlinez'); } catch {} return; }
   const mk = e.target.closest('[data-mk]');
   if (mk) return setMark(id, +mk.dataset.mk, mk.dataset.st);
   const act = e.target.closest('[data-do]')?.dataset.do;
@@ -498,11 +498,11 @@ function makeDemoApi() {
     edit: async (id) => toast(`Demo: would open ${id} in the editor`),
     capture: async () => toast('Demo: would start a capture'),
     reveal: async () => toast('Demo: would show the files'),
-    setupInfo: async () => ({ serverPath: '/Users/you/redline/desktop-app/mcp/server.js', serverExists: true, platform: 'darwin', home: '/Users/you', appData: '/Users/you/Library/Application Support',
+    setupInfo: async () => ({ serverPath: '/Users/you/redlinez/desktop-app/mcp/server.js', serverExists: true, platform: 'darwin', home: '/Users/you', appData: '/Users/you/Library/Application Support',
       agents: demoAgents, settings: { setupDone: false }, hotkey: '⌥⇧M' }),
     setupDone: async () => ({}),
     agents: async () => demoAgents,
-    installClaudeCommand: async () => '/Users/you/.claude/commands/redline.md',
+    installClaudeCommand: async () => '/Users/you/.claude/commands/redlinez.md',
     openExternal: async (u) => toast(`Demo: open ${u.slice(0, 40)}…`),
   };
 }

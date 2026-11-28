@@ -340,7 +340,7 @@ function setDirty() { state.dirty = true; updateChrome(); }
 
 // ---------- toolbar: drag + remembered position ----------
 
-const POS_KEY = 'redline.toolbarPos';
+const POS_KEY = 'redlinez.toolbarPos';
 function placeToolbar(x, y) {
   const tb = $('#toolbar'), r = tb.getBoundingClientRect();
   x = clamp(x, 4, window.innerWidth - r.width - 4);

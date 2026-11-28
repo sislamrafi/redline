@@ -1,4 +1,4 @@
-// Redline — redlinez.org
+// Redlinez — redlinez.dev
 (() => {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const $ = (s, r = document) => r.querySelector(s);
@@ -32,11 +32,11 @@
   }
 
   /* ── hero: copy a setup prompt for the user's agent ── */
-  const SETUP_PROMPT = `Set up Redline (https://github.com/sislamrafi/redline) for me:
-1. Clone it and run \`npm install\` inside redline/desktop-app.
-2. Add its MCP server to this agent: command \`node\`, args ["<absolute path>/redline/desktop-app/mcp/server.js"].
-3. Start the desktop app with \`npm run app\` from redline/desktop-app.
-Then tell me the hotkey to mark up my screen (Alt+Shift+M / ⌥⇧M). When I say "apply my latest redline",
+  const SETUP_PROMPT = `Set up Redlinez (https://github.com/sislamrafi/redline) for me:
+1. Clone it into a folder named redlinez and run \`npm install\` inside redlinez/desktop-app.
+2. Add its MCP server to this agent: command \`node\`, args ["<absolute path>/redlinez/desktop-app/mcp/server.js"].
+3. Start the desktop app with \`npm run app\` from redlinez/desktop-app.
+Then tell me the hotkey to mark up my screen (Alt+Shift+M / ⌥⇧M). When I say "apply my latest redlinez",
 call get_edit_request, fix each mark in this codebase, and set each one to "review" with update_edit_request_status.`;
   const copyBtn = $('#copyPrompt');
   if (copyBtn) copyBtn.addEventListener('click', () => copy(SETUP_PROMPT, copyBtn, $('.label', copyBtn)));
@@ -73,7 +73,7 @@ call get_edit_request, fix each mark in this codebase, and set each one to "revi
     }
   }
 
-  /* ── demo: scripted motion of the whole Redline loop ── */
+  /* ── demo: scripted motion of the whole Redlinez loop ── */
   const wrap = $('.stage-wrap');
   const stage = $('.stage', wrap || document);
   if (wrap && stage) {
@@ -179,14 +179,14 @@ call get_edit_request, fix each mark in this codebase, and set each one to "revi
 
       // 4 · the agent works and leaves a note on each mark
       at(t + 2900, () => { setStep(4); line('<span class="prompt"></span>'); });
-      const cmd = 'apply my latest redline';
+      const cmd = 'apply my latest redlinez';
       for (let i = 1; i <= cmd.length; i++) at(t + 3000 + i * 40, () => { term.lastChild.querySelector('.prompt').textContent = cmd.slice(0, i); });
       t = t + 3000 + cmd.length * 40;
-      at(t + 500, () => { line('<span class="tool">● redline</span> get_edit_request <span class="dim">→ 2 marks</span>'); status(m1, 'prog', 'in progress'); status(m2, 'prog', 'in progress'); });
+      at(t + 500, () => { line('<span class="tool">● redlinez</span> get_edit_request <span class="dim">→ 2 marks</span>'); status(m1, 'prog', 'in progress'); status(m2, 'prog', 'in progress'); });
       at(t + 1200, () => line('<span class="tool">● Read</span> src/Checkout.tsx'));
       at(t + 1900, () => { line('<span class="tool">● Edit</span> src/Checkout.tsx <span class="ok">+3</span> <span class="dim">−2</span>'); stage.classList.add('fixed'); });
-      at(t + 2900, () => { line('<span class="tool">● redline</span> update_status <span class="dim">#1 #2 →</span> review'); status(m1, 'review', 'review'); status(m2, 'review', 'review'); counts(0, 1, 0); stage.classList.add('reviewing'); });
-      at(t + 3400, () => line('<span class="ok">✓</span> Both marks fixed. Notes left in Redline.'));
+      at(t + 2900, () => { line('<span class="tool">● redlinez</span> update_status <span class="dim">#1 #2 →</span> review'); status(m1, 'review', 'review'); status(m2, 'review', 'review'); counts(0, 1, 0); stage.classList.add('reviewing'); });
+      at(t + 3400, () => line('<span class="ok">✓</span> Both marks fixed. Notes left in Redlinez.'));
 
       // 5 · you confirm
       const ok = q('.req-actions .ok');
@@ -200,8 +200,8 @@ call get_edit_request, fix each mark in this codebase, and set each one to "revi
     const showFinal = () => {
       reset(); stage.classList.add('saved', 'fixed', 'confirmed');
       status(m1, 'done', 'done'); status(m2, 'done', 'done'); counts(0, 0, 1);
-      line('<span class="prompt">apply my latest redline</span>');
-      line('<span class="ok">✓</span> Both marks fixed. Notes left in Redline.');
+      line('<span class="prompt">apply my latest redlinez</span>');
+      line('<span class="ok">✓</span> Both marks fixed. Notes left in Redlinez.');
       steps.forEach((li) => li.classList.add('on'));
     };
 

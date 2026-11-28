@@ -1,0 +1,176 @@
+# redlinez-server
+
+[Website](https://redlinez.dev) · [GitHub](https://github.com/sislamrafi/redline/tree/main/redlinez-server) · [Web SDK](https://www.npmjs.com/package/redlinez-react-js) · [Issues](https://github.com/sislamrafi/redline/issues)
+
+The server behind the [Redlinez web SDK](https://www.npmjs.com/package/redlinez-react-js). It receives the marks people make
+inside your app, stores them, shows them in a live dashboard and serves them to AI agents over MCP.
+
+- **Storage:** one SQLite file. Screenshots are saved as image files; the database holds their paths.
+- **Dashboard:** `http://localhost:4480/`, updates live as marks arrive.
+- **MCP endpoint:** `http://localhost:4480/mcp` (MCP over HTTP), so an agent can read marks and report progress.
+- **No setup for local use:** one command, no accounts, no keys.
+
+Needs Node 22.13 or newer. Open source, MIT.
+
+## Run it
+
+```bash
+npx redlinez-server
+```
+
+Or install it globally and run `redlinez-server`:
+
+```bash
+npm install -g redlinez-server
+redlinez-server
+```
+
+Then connect your agent:
+
+```bash
+claude mcp add --transport http redlinez-server http://localhost:4480/mcp
+```
+
+Data lives in `~/.redlinez/server/` (`redlinez.db` and `images/`).
+
+## MCP tools
+
+| Tool | What it does |
+| --- | --- |
+| `list_edit_requests` | Lists feedback, newest first. Default: the ones that still need work |
+| `get_edit_request` | One request: annotated screenshot, a crop per mark, and per mark the comment, CSS selector, React component and text |
+| `update_edit_request_status` | Reports progress per mark: `review`, `partial`, `wontfix`, with a note |
+| `delete_edit_request` | Deletes a request and its images |
+| `wait_for_edit_request` | Waits until new feedback arrives, then returns it. Call it in a loop to fix feedback in real time |
+
+Prompts: `apply` (implement the latest feedback), `watch` (wait, implement, repeat) and `list`.
+
+The status flow is the same as in the Redlinez desktop app: open → in progress → review → done.
+An agent stops at **review**; a person confirms in the dashboard.
+
+## Local and hosted use
+
+With no configuration the server listens on `127.0.0.1` only and needs no token. Anyone on that machine can use it.
+
+To put it on a network, set an admin token. The server refuses to listen on a public address without one.
+
+```bash
+REDLINEZ_HOST=0.0.0.0 REDLINEZ_ADMIN_TOKEN=<long random value> npx redlinez-server
+```
+
+With a token set:
+
+- The dashboard, the read API and `/mcp` need the admin token or a project secret.
+- The SDK must send a project key.
+
+```bash
+claude mcp add --transport http redlinez-server https://feedback.example.com/mcp \
+  --header "Authorization: Bearer <admin token or project secret>"
+```
+
+Run it behind HTTPS (a reverse proxy) and set `REDLINEZ_TRUST_PROXY=1` so the real client IP is recorded.
+
+## Projects
+
+A project has two values:
+
+| Value | Where it goes | What it allows |
+| --- | --- | --- |
+| Project key (`rlz_pk_…`) | In the app, as `NEXT_PUBLIC_REDLINEZ_PROJECT_KEY` | Sending marks only |
+| Secret (`rlz_sk_…`) | Kept private: dashboard login, MCP header | Reading and changing that project's marks |
+
+```bash
+npx redlinez-server project add "My app" --mode public --limit 100 --origins https://myapp.com
+npx redlinez-server project list
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--mode` | `dev`, `team`, `public` or `off`. Set on the server, it overrides what the page asks for |
+| `--limit` | Feedback requests per calendar month |
+| `--origins` | Comma-separated list of sites allowed to send with this key |
+| `--invite` | Team mode: the token people need in `?redlinez=<token>` |
+
+Projects can also be created in the dashboard under **Setup** when signed in with the admin token.
+
+**Public mode.** Feedback from a `public` project is stored as *needs approval*. Agents cannot see it until someone
+approves it in the dashboard. The text comes from unknown visitors, so read it before an agent with code access does.
+
+**Limits.** When a project passes its monthly limit, the server keeps accepting feedback for a short grace
+amount (10%, at least 5 requests) and tells the SDK the limit was reached. After that it answers `402`.
+
+## Environment variables
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `REDLINEZ_PORT` (or `PORT`) | `4480` | Port |
+| `REDLINEZ_HOST` | `127.0.0.1` | Address to listen on |
+| `REDLINEZ_DATA_DIR` | `~/.redlinez/server` | Where the database and images are kept |
+| `REDLINEZ_ADMIN_TOKEN` | none | Required when not on localhost |
+| `REDLINEZ_REQUIRE_KEY` | on when a token is set | Refuse marks without a known project key |
+| `REDLINEZ_MONTHLY_LIMIT` | `0` (no limit) | Default monthly limit per project |
+| `REDLINEZ_RATE_PER_MINUTE` | `30` | Submissions per minute per project and IP |
+| `REDLINEZ_IP_MODE` | `store` | `store`, `hash` or `off`: what to keep of the reporter's IP |
+| `REDLINEZ_MAX_IMAGE_BYTES` | 6 MB | Largest single image accepted |
+| `REDLINEZ_MAX_BODY_BYTES` | 25 MB | Largest submission accepted |
+| `REDLINEZ_TRUST_PROXY` | off | Read the client IP from `X-Forwarded-For` |
+| `REDLINEZ_PUBLIC_URL` | | The URL people use, shown in the dashboard and to agents |
+
+## HTTP API
+
+Called by the SDK (CORS enabled):
+
+| Request | Purpose |
+| --- | --- |
+| `GET /api/config?key=…` | Is feedback on for this project, and in which mode |
+| `POST /api/requests` | Send feedback. Header `X-Redlinez-Key: <project key>` |
+
+A submission is JSON: `note`, `mode`, `page`, `reporter`, `build`, `diagnostics`, `marks[]` (each with `comment`,
+`rect`, `target`) and `images` (`screenshot`, `annotated` and `crops` as base64 data URLs of type PNG, JPEG or WebP).
+The server takes the IP address and browser from the request itself, never from the body.
+
+For the dashboard and your own tools (token required when one is set):
+
+| Request | Purpose |
+| --- | --- |
+| `GET /api/requests?status=active` | List requests |
+| `GET /api/requests/:id` | One request |
+| `PATCH /api/requests/:id` | `{ approved }`, `{ status }` or `{ marks: [{ n, status, feedback }] }` |
+| `DELETE /api/requests/:id` | Delete it and its images |
+| `GET /api/events` | Server-sent events for live updates |
+| `GET /files/:id/annotated.webp` | Stored images |
+| `GET`, `POST /api/projects` | Admin only |
+
+## Database
+
+Three tables in `redlinez.db`:
+
+- `projects`: name, key, secret, mode, limits.
+- `requests`: one row per submission: status, page URL, reporter id, name and IP, `screenshot_path`, `annotated_path`, and a JSON column for the rest.
+- `marks`: one row per mark: comment, status, selector, component, text, rectangle, `crop_path`, agent note.
+
+## Use it as a library
+
+```js
+import { createApp } from 'redlinez-server';
+
+const app = createApp({ port: 4480 });
+await app.listen();
+```
+
+## Test
+
+```bash
+npm test
+```
+
+Starts the server on a temporary folder, sends feedback the way the SDK does, and reads it back through the API and MCP.
+
+## Not built yet
+
+Accounts and sign-up, billing, team members, and Postgres or bucket storage. They are planned for the hosted
+service at [redlinez.dev](https://redlinez.dev).
+
+## License
+
+MIT

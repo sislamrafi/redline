@@ -1,4 +1,4 @@
-// Call one tool on the Redline MCP server over stdio, exactly as an agent would.
+// Call one tool on the Redlinez MCP server over stdio, exactly as an agent would.
 // usage: node scripts/mcp-call.js <tool> '<json args>' [outDir to dump images]
 import fs from 'node:fs';
 import path from 'node:path';

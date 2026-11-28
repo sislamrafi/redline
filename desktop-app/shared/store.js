@@ -2,7 +2,7 @@
 // and the MCP server (reader / status updater).
 //
 // Layout:
-//   ~/.redline/requests/<id>/
+//   ~/.redlinez/requests/<id>/
 //     request.json       structured data (marks, coords, context, status)
 //     screenshot.png     untouched original capture
 //     annotated.png      screenshot + numbered marks + comment callouts (full res)
@@ -19,13 +19,30 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
-const LEGACY_HOME = path.join(os.homedir(), '.annotation-mcp');
-export const HOME = process.env.REDLINE_HOME || process.env.ANNOTATION_MCP_HOME || path.join(os.homedir(), '.redline');
+// Older names of the storage folder, newest first (the app was called Redline, and annotation-mcp before that).
+const LEGACY_HOMES = ['.redline', '.annotation-mcp'].map((d) => path.join(os.homedir(), d));
+// REDLINE_HOME and ANNOTATION_MCP_HOME are the old names of REDLINEZ_HOME and still work.
+const ENV_HOME = process.env.REDLINEZ_HOME || process.env.REDLINE_HOME || process.env.ANNOTATION_MCP_HOME;
+export const HOME = ENV_HOME || path.join(os.homedir(), '.redlinez');
 export const REQUESTS_DIR = path.join(HOME, 'requests');
 
-// One-time move from the pre-Redline folder so existing requests are kept.
-if (!process.env.REDLINE_HOME && !process.env.ANNOTATION_MCP_HOME && !fs.existsSync(HOME) && fs.existsSync(LEGACY_HOME)) {
-  try { fs.renameSync(LEGACY_HOME, HOME); } catch { /* another process won the race */ }
+// One-time move from an older folder so existing requests are kept: ~/.redline if it exists,
+// otherwise ~/.annotation-mcp. Skipped when the folder is set by an env variable.
+// redlinez-server keeps its data in ~/.redlinez/server, so ~/.redlinez may already exist without
+// any desktop data in it; in that case the old folder's entries are moved in one by one.
+if (!ENV_HOME) {
+  const legacy = LEGACY_HOMES.find((d) => fs.existsSync(d));
+  const hasAppData = ['requests', 'settings.json', 'agents.json'].some((f) => fs.existsSync(path.join(HOME, f)));
+  if (legacy && !fs.existsSync(HOME)) {
+    try { fs.renameSync(legacy, HOME); } catch { /* another process won the race */ }
+  } else if (legacy && !hasAppData) {
+    try {
+      for (const name of fs.readdirSync(legacy)) {
+        if (!fs.existsSync(path.join(HOME, name))) fs.renameSync(path.join(legacy, name), path.join(HOME, name));
+      }
+      if (!fs.readdirSync(legacy).length) fs.rmdirSync(legacy);
+    } catch { /* another process won the race */ }
+  }
 }
 
 export const STATUSES = ['open', 'in_progress', 'partial', 'review', 'done', 'wontfix'];
@@ -41,8 +58,8 @@ export function ensureDirs() {
 }
 
 // ---------- app settings + connected agents ----------
-//   ~/.redline/settings.json   { setupDone, ... }        written by the app
-//   ~/.redline/agents.json     { "<client name>": { name, version, firstSeen, lastSeen } }
+//   ~/.redlinez/settings.json   { setupDone, ... }        written by the app
+//   ~/.redlinez/agents.json     { "<client name>": { name, version, firstSeen, lastSeen } }
 //                              written by the MCP server each time an agent connects or calls a tool,
 //                              so the app can show "Claude Code connected" in real time.
 export const SETTINGS_FILE = path.join(HOME, 'settings.json');

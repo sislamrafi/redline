@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <!-- Redline logo mark. Dark-background version: transparent, ink #EDEEE8, red #F0463F. -->
+  <!-- Redlinez logo mark. Dark-background version: transparent, ink #EDEEE8, red #F0463F. -->
   <g stroke="#EDEEE8" stroke-linecap="round" stroke-linejoin="round">
     <!-- screen -->
     <rect x="40" y="96" width="432" height="300" rx="18" stroke-width="12"/>
@@ -18,7 +18,7 @@
     <path d="M78 190 H160"/>
     <path d="M78 208 H118 M134 208 H196"/>
   </g>
-  <!-- the redline: a hand-drawn double loop + pointer -->
+  <!-- the redlinez: a hand-drawn double loop + pointer -->
   <g stroke="#F0463F" stroke-linecap="round" stroke-linejoin="round" stroke-width="9">
     <path d="M335 66 C 290 60, 236 92, 222 132 C 208 172, 240 190, 282 178 C 330 164, 372 128, 368 96 C 364 66, 318 66, 286 88 C 254 110, 240 150, 262 166 C 286 182, 340 160, 356 140"/>
     <path d="M330 202 L344 254 M330 202 L380 218 M344 214 L394 262"/>

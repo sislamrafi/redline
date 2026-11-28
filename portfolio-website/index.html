@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Redline — point at it, your agent fixes it</title>
-  <meta name="description" content="Mark up your screen with a hotkey and let Claude, Codex or any MCP agent make the UI changes. Open source desktop app + MCP server for macOS, Windows and Linux.">
+  <title>Redlinez — point at it, your agent fixes it</title>
+  <meta name="description" content="Point at what should change and let Claude, Codex or any MCP agent fix it. Redlinez is an open source desktop app, a React feedback SDK (redlinez-react-js) and a self-hostable server with a dashboard and an MCP endpoint.">
   <meta name="theme-color" content="#f6f5f0">
-  <link rel="canonical" href="https://redlinez.org/">
-  <meta property="og:title" content="Redline — point at it, your agent fixes it">
-  <meta property="og:description" content="Draw on your screen, write what should change, and hand it to your AI coding agent over MCP. Open source.">
-  <meta property="og:url" content="https://redlinez.org/">
-  <meta property="og:site_name" content="Redline">
-  <meta property="og:image" content="https://redlinez.org/assets/og.png">
+  <link rel="canonical" href="https://redlinez.dev/">
+  <meta property="og:title" content="Redlinez — point at it, your agent fixes it">
+  <meta property="og:description" content="Mark up your screen or your own web app, write what should change, and hand it to your AI coding agent over MCP. Open source.">
+  <meta property="og:url" content="https://redlinez.dev/">
+  <meta property="og:site_name" content="Redlinez">
+  <meta property="og:image" content="https://redlinez.dev/assets/og.png">
   <meta property="og:type" content="website">
   <meta name="twitter:card" content="summary">
   <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
@@ -19,20 +19,22 @@
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="stylesheet" href="styles.css">
   <script type="application/ld+json">
-  {"@context":"https://schema.org","@type":"SoftwareApplication","name":"Redline","url":"https://redlinez.org","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Windows, Linux","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"sameAs":["https://github.com/sislamrafi/redline"]}
+  {"@context":"https://schema.org","@type":"SoftwareApplication","name":"Redlinez","url":"https://redlinez.dev","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Windows, Linux","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"sameAs":["https://github.com/sislamrafi/redline"]}
   </script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
 
   <header class="site-header">
-    <a class="brand" href="#top" aria-label="Redline home">
+    <a class="brand" href="#top" aria-label="Redlinez home">
       <img src="assets/logo.svg" alt="" width="40" height="40">
-      <span>redline</span>
+      <span>redlinez</span>
     </a>
     <nav class="nav-links" aria-label="Main navigation">
       <a href="#how">How it works</a>
-      <a href="#agents">Agents</a>
+      <a href="#sdk">Web SDK</a>
+      <a href="#server">Server</a>
+      <a href="#hosting">Hosting</a>
       <a href="#download">Download</a>
       <a href="https://github.com/sislamrafi/redline#readme" target="_blank" rel="noopener">Docs</a>
     </nav>
@@ -48,7 +50,9 @@
     </div>
     <div id="site-menu" class="site-menu" hidden>
       <a href="#how">How it works</a>
-      <a href="#agents">Agents</a>
+      <a href="#sdk">Web SDK</a>
+      <a href="#server">Server</a>
+      <a href="#hosting">Hosting</a>
       <a href="#download">Download</a>
       <a href="https://github.com/sislamrafi/redline#readme" target="_blank" rel="noopener">Docs</a>
       <a href="https://github.com/sislamrafi/redline" target="_blank" rel="noopener">GitHub ↗</a>
@@ -139,7 +143,7 @@
           <div class="phone-screen">
             <div class="chat-head"><span class="chat-dot"></span>Claude</div>
             <div class="msgs">
-            <p class="msg user">apply my latest redline</p>
+            <p class="msg user">apply my latest redlinez</p>
             <p class="msg agent m1">Reading 2 marks…</p>
             <p class="msg agent m2">Fixed #1 — bigger, centered button</p>
             <p class="msg agent m3">Fixed #2 — tighter heading</p>
@@ -151,7 +155,7 @@
     </section>
 
     <!-- ───────── CAPABILITIES ───────── -->
-    <section class="capabilities" aria-label="What Redline does">
+    <section class="capabilities" aria-label="What Redlinez does">
       <div class="capability">
         <span class="index">01 / CAPTURE</span>
         <h2>Freeze. Draw. Comment.</h2>
@@ -176,7 +180,7 @@
         <h2 id="demo-title">Mark it. Say it. <span class="accent">Done.</span></h2>
       </div>
 
-      <div class="stage-wrap" role="img" aria-label="Animated demo: a checkout page is marked up with Redline (a box around a small Pay button and a pin on the total). The request is saved to the Redline history, the agent applies both fixes and leaves a note on each mark, and the user confirms them.">
+      <div class="stage-wrap" role="img" aria-label="Animated demo: a checkout page is marked up with Redlinez (a box around a small Pay button and a pin on the total). The request is saved to the Redlinez history, the agent applies both fixes and leaves a note on each mark, and the user confirms them.">
         <div class="stage" aria-hidden="true">
 
           <!-- the app being marked up -->
@@ -194,7 +198,7 @@
                 <div class="fine">Secured by Stripe · Cancel anytime</div>
               </div>
 
-              <!-- Redline capture overlay -->
+              <!-- Redlinez capture overlay -->
               <div class="rl-overlay">
                 <div class="rl-toolbar">
                   <span class="t on">▭</span><span class="t">↗</span><span class="t">✎</span><span class="t">⦿</span>
@@ -212,10 +216,10 @@
             </div>
           </div>
 
-          <!-- Redline history -->
+          <!-- Redlinez history -->
           <div class="win hist-win">
             <div class="hist-head">
-              <img class="hist-logo" src="assets/logo-dark.svg" alt=""><b>Redline</b><span class="hist-title">History</span>
+              <img class="hist-logo" src="assets/logo-dark.svg" alt=""><b>Redlinez</b><span class="hist-title">History</span>
             </div>
             <div class="hist-tabs"><span class="ht on">To do <i class="n-todo">0</i></span><span class="ht">Review <i class="n-review">0</i></span><span class="ht">Done <i class="n-done">0</i></span></div>
             <div class="hist-empty">No requests yet.<br>Press <b>⌥⇧M</b> to mark up your screen.</div>
@@ -279,14 +283,14 @@
           <span class="index">02</span>
           <div>
             <h3>It lands in your history</h3>
-            <p>Requests are plain files in <code>~/.redline</code>. Reopen one any time to move marks, edit comments or delete it.</p>
+            <p>Requests are plain files in <code>~/.redlinez</code>. Reopen one any time to move marks, edit comments or delete it.</p>
           </div>
         </li>
         <li class="step">
           <span class="index">03</span>
           <div>
             <h3>Ask your agent</h3>
-            <p>Type <code>/redline</code> in Claude Code (or tell any agent “apply my latest Redline”). It reads the request over MCP, finds the matching code and makes the change.</p>
+            <p>Type <code>/redlinez</code> in Claude Code (or tell any agent “apply my latest Redlinez”). It reads the request over MCP, finds the matching code and makes the change.</p>
           </div>
         </li>
         <li class="step">
@@ -300,17 +304,205 @@
 
     </section>
 
+    <!-- ───────── WEB SDK ───────── -->
+    <section class="sdk" id="sdk" aria-labelledby="sdk-title">
+      <div class="section-head">
+        <p class="eyebrow">Web SDK / redlinez-react-js</p>
+        <h2 id="sdk-title">Feedback from <span class="accent">inside your app.</span></h2>
+      </div>
+
+      <div class="split">
+        <div>
+          <p class="lead">
+            Add one React component and your app gets its own feedback overlay. Click the floating button or press
+            <kbd>Alt+Shift+F</kbd>, click an element or drag a box, write a comment and send.
+            Works in Next.js and any React app.
+          </p>
+          <p class="index">EVERY MARK CAPTURES</p>
+          <ul class="chips">
+            <li>CSS selector</li>
+            <li>Visible text</li>
+            <li>React component name</li>
+            <li>Bounding rect</li>
+            <li>Page URL &amp; viewport</li>
+            <li>Screenshot with crops</li>
+            <li>Recent console errors</li>
+            <li>Logged-in user (optional)</li>
+          </ul>
+        </div>
+
+        <div class="config" data-tabs>
+          <div class="tabs" role="tablist" aria-label="Framework">
+            <button role="tab" aria-selected="true" data-tab="next">Next.js</button>
+            <button role="tab" aria-selected="false" data-tab="react">React · Vite · CRA</button>
+            <button role="tab" aria-selected="false" data-tab="env">.env</button>
+            <button role="tab" aria-selected="false" data-tab="install">Install</button>
+          </div>
+          <div class="panel" data-panel="next">
+<pre><code><span class="c">// app/layout.tsx</span>
+import { Redlinez } from 'redlinez-react-js';
+
+<span class="c">// inside &lt;body&gt;; user is optional</span>
+&lt;Redlinez user={{ id: 'u1', name: 'Ada' }} /&gt;</code></pre>
+          </div>
+          <div class="panel" data-panel="react" hidden>
+<pre><code><span class="c">// in your root component; settings are passed as props</span>
+import { Redlinez } from 'redlinez-react-js';
+
+&lt;Redlinez
+  mode="dev"
+  serverUrl="http://localhost:4480"
+  projectKey="your-project-key"
+/&gt;</code></pre>
+          </div>
+          <div class="panel" data-panel="env" hidden>
+<pre><code><span class="c"># Next.js: .env.local</span>
+<span class="c"># off | dev | team | public (dev when NODE_ENV=development, else off)</span>
+NEXT_PUBLIC_REDLINEZ_MODE=dev
+<span class="c"># default in dev: http://localhost:4480</span>
+NEXT_PUBLIC_REDLINEZ_SERVER_URL=http://localhost:4480
+NEXT_PUBLIC_REDLINEZ_PROJECT_KEY=your-project-key</code></pre>
+          </div>
+          <div class="panel" data-panel="install" hidden>
+<pre><code>npm install redlinez-react-js
+
+<span class="c"># adds &lt;Redlinez /&gt; to your layout and writes .env.local</span>
+npx redlinez-react-js init</code></pre>
+          </div>
+          <button class="copy-code" type="button">Copy</button>
+          <p class="config-note">In development the overlay is on by default and sends marks to <code>http://localhost:4480</code>.</p>
+        </div>
+      </div>
+
+      <ol class="steps three">
+        <li class="step">
+          <span class="index">01</span>
+          <div>
+            <h3>Run the server</h3>
+            <p>Start <code>redlinez-server</code> on your machine. It listens on <code>http://localhost:4480</code> and shows a live dashboard at <code>/</code>.</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="index">02</span>
+          <div>
+            <h3>Add <code>&lt;Redlinez /&gt;</code></h3>
+            <p>Drop the component into your layout or root component. Mark things in the running app and press send.</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="index">03</span>
+          <div>
+            <h3>Connect your agent</h3>
+            <p>Point Claude Code, or any agent that speaks MCP over HTTP, at <code>/mcp</code>. It reads each mark and fixes it in your code.</p>
+          </div>
+        </li>
+      </ol>
+    </section>
+
     <!-- ───────── DARK SECTIONS ───────── -->
     <div class="dark-sections">
       <canvas class="dither" aria-hidden="true"></canvas>
 
+      <!-- ───────── SERVER ───────── -->
+      <section class="server" id="server" aria-labelledby="server-title">
+        <div class="section-head">
+          <p class="eyebrow">redlinez-server / Open source</p>
+          <h2 id="server-title">One server. A live dashboard. <span class="accent">An MCP endpoint.</span></h2>
+        </div>
+
+        <div class="split">
+          <div>
+            <p class="lead">
+              <code>redlinez-server</code> is a small Node server that receives the marks your app sends.
+              It stores them in SQLite, keeps screenshots as image files, shows everything in a live dashboard
+              and serves it to your agent over MCP at <code>/mcp</code>.
+            </p>
+            <ul class="facts">
+              <li><b>Dashboard</b><span>Live at <code>/</code>, by default <code>http://localhost:4480</code>.</span></li>
+              <li><b>Storage</b><span>SQLite at <code>~/.redlinez/server/redlinez.db</code>, screenshots as image files.</span></li>
+              <li><b>Real time</b><span><code>wait_for_edit_request</code> long-polls, so an agent can fix marks as they arrive.</span></li>
+              <li><b>Requires</b><span>Node 22.13 or newer.</span></li>
+            </ul>
+          </div>
+
+          <div class="config" data-tabs>
+            <div class="tabs" role="tablist" aria-label="Server setup">
+              <button role="tab" aria-selected="true" data-tab="run">Run it</button>
+              <button role="tab" aria-selected="false" data-tab="connect">Connect Claude Code</button>
+            </div>
+            <div class="panel" data-panel="run">
+<pre><code><span class="c"># Node 22.13 or newer</span>
+npx redlinez-server
+
+<span class="c"># or from a clone of the repo</span>
+cd redlinez-server &amp;&amp; npm install &amp;&amp; npm start</code></pre>
+            </div>
+            <div class="panel" data-panel="connect" hidden>
+<pre><code><span class="c"># MCP over HTTP</span>
+claude mcp add --transport http redlinez-server \
+  http://localhost:4480/mcp</code></pre>
+            </div>
+            <button class="copy-code" type="button">Copy</button>
+            <p class="config-note">Any agent that supports MCP over HTTP can use the same <code>/mcp</code> URL.</p>
+          </div>
+        </div>
+
+        <div class="tools-table">
+          <div class="row head"><span>MCP tool</span><span>What it does</span></div>
+          <div class="row"><code>list_edit_requests</code><span>Lists the edit requests the server holds.</span></div>
+          <div class="row"><code>get_edit_request</code><span>Returns one request with its marks and what each mark captured.</span></div>
+          <div class="row"><code>update_edit_request_status</code><span>Sets the status of a request after the agent worked on it.</span></div>
+          <div class="row"><code>delete_edit_request</code><span>Deletes a request.</span></div>
+          <div class="row"><code>wait_for_edit_request</code><span>Long-poll: waits until a new request arrives.</span></div>
+        </div>
+
+        <div class="tools-table">
+          <div class="row head"><span>Mode</span><span>Who can send marks</span></div>
+          <div class="row"><code>dev</code><span>You, on your own machine. The default when <code>NODE_ENV=development</code>.</span></div>
+          <div class="row"><code>team</code><span>People you invite.</span></div>
+          <div class="row"><code>public</code><span>Any visitor. A team member approves public marks in the dashboard before agents see them.</span></div>
+          <div class="row"><code>off</code><span>Nobody: the overlay is disabled. The default outside development.</span></div>
+        </div>
+      </section>
+
+      <!-- ───────── HOSTING ───────── -->
+      <section class="hosting" id="hosting" aria-labelledby="hosting-title">
+        <div class="section-head">
+          <p class="eyebrow">Hosting</p>
+          <h2 id="hosting-title">Run it yourself today. <span class="accent">Hosted is on the way.</span></h2>
+        </div>
+        <div class="platforms">
+          <article class="platform">
+            <span class="index">FREE HOSTED <i class="soon">Coming soon</i></span>
+            <h3>Redlinez Cloud</h3>
+            <p>A free hosted tier with limits, so you don't have to run the server yourself.</p>
+            <ul><li>Hosted dashboard and MCP endpoint</li><li>Usage limits apply</li><li>Not live yet</li></ul>
+            <span class="btn is-soon" aria-disabled="true">Coming soon</span>
+          </article>
+          <article class="platform">
+            <span class="index">PAID HOSTED <i class="soon">Coming soon</i></span>
+            <h3>Redlinez Cloud, paid</h3>
+            <p>A paid hosted plan is planned. Pricing has not been announced.</p>
+            <ul><li>Hosted dashboard and MCP endpoint</li><li>Details to be announced</li><li>Not live yet</li></ul>
+            <span class="btn is-soon" aria-disabled="true">Coming soon</span>
+          </article>
+          <article class="platform recommended">
+            <span class="index">SELF-HOSTED <i class="soon now">Available now</i></span>
+            <h3>Your own server</h3>
+            <p>Run the open source <code>redlinez-server</code> on your machine or your own infrastructure.</p>
+            <ul><li>MIT licensed</li><li>SQLite and image files, on your disk</li><li>Node 22.13 or newer</li></ul>
+            <a class="btn primary" href="https://www.npmjs.com/package/redlinez-server" target="_blank" rel="noopener">Self-host it</a>
+          </article>
+        </div>
+      </section>
+
       <section class="agents" id="agents" aria-labelledby="agents-title">
         <div class="agents-hero">
           <div>
-            <p class="eyebrow">Built-in MCP server</p>
+            <p class="eyebrow">Desktop app / Built-in MCP server</p>
             <h2 id="agents-title"><span>Bring your own</span> <span class="accent">agent.</span></h2>
             <p class="hero-description">
-              Redline speaks the Model Context Protocol, so it plugs into the agent you already use.
+              Redlinez speaks the Model Context Protocol, so it plugs into the agent you already use.
               Four tools, one prompt, <span class="hl">zero cloud.</span>
             </p>
           </div>
@@ -324,32 +516,32 @@
             </div>
             <div class="panel" data-panel="claude">
 <pre><code><span class="c"># add once, available in every project</span>
-claude mcp add --scope user redline -- \
-  node /path/to/redline/desktop-app/mcp/server.js</code></pre>
+claude mcp add --scope user redlinez -- \
+  node /path/to/redlinez/desktop-app/mcp/server.js</code></pre>
             </div>
             <div class="panel" data-panel="desktop" hidden>
 <pre><code><span class="c">// Settings → Developer → Edit Config</span>
 {
   "mcpServers": {
-    "redline": {
+    "redlinez": {
       "command": "node",
-      "args": ["/path/to/redline/desktop-app/mcp/server.js"]
+      "args": ["/path/to/redlinez/desktop-app/mcp/server.js"]
     }
   }
 }</code></pre>
             </div>
             <div class="panel" data-panel="codex" hidden>
-<pre><code><span class="c"># or add [mcp_servers.redline] to ~/.codex/config.toml</span>
-codex mcp add redline -- \
-  node /path/to/redline/desktop-app/mcp/server.js</code></pre>
+<pre><code><span class="c"># or add [mcp_servers.redlinez] to ~/.codex/config.toml</span>
+codex mcp add redlinez -- \
+  node /path/to/redlinez/desktop-app/mcp/server.js</code></pre>
             </div>
             <div class="panel" data-panel="antigravity" hidden>
 <pre><code><span class="c">// Agent panel → MCP Servers → View raw config</span>
 {
   "mcpServers": {
-    "redline": {
+    "redlinez": {
       "command": "node",
-      "args": ["/path/to/redline/desktop-app/mcp/server.js"]
+      "args": ["/path/to/redlinez/desktop-app/mcp/server.js"]
     }
   }
 }</code></pre>
@@ -396,7 +588,7 @@ codex mcp add redline -- \
       <section class="download" id="download" aria-labelledby="download-title">
         <div class="section-head">
           <p class="eyebrow">Download</p>
-          <h2 id="download-title">Free. For every desktop.</h2>
+          <h2 id="download-title">The desktop app. Free, for every desktop.</h2>
         </div>
         <div class="platforms">
           <article class="platform" data-os="mac">
@@ -426,21 +618,24 @@ codex mcp add redline -- \
           <a href="https://github.com/sislamrafi/redline/releases" target="_blank" rel="noopener">All releases ↗</a></p>
         <div class="source">
           <span class="index">OR RUN FROM SOURCE</span>
-<pre><code>git clone https://github.com/sislamrafi/redline.git
-cd redline/desktop-app && npm install
+<pre><code>git clone https://github.com/sislamrafi/redline.git redlinez
+cd redlinez/desktop-app && npm install
 npm run app</code></pre>
         </div>
       </section>
 
       <footer class="site-footer">
         <div class="footer-brand">
-          <a class="brand" href="#top"><img src="assets/logo-dark.svg" alt="" width="34" height="34"><span>redline</span></a>
-          <p>Mark up your screen. Let your agent make the change.</p>
+          <a class="brand" href="#top"><img src="assets/logo-dark.svg" alt="" width="34" height="34"><span>redlinez</span></a>
+          <p>Mark up your screen or your app. Let your agent make the change.</p>
         </div>
         <nav aria-label="Footer">
           <div>
             <b>Product</b>
             <a href="#how">How it works</a>
+            <a href="#sdk">Web SDK</a>
+            <a href="#server">Server</a>
+            <a href="#hosting">Hosting</a>
             <a href="#agents">Agents</a>
             <a href="#download">Download</a>
           </div>
@@ -456,7 +651,7 @@ npm run app</code></pre>
             <a href="https://github.com/sislamrafi/redline/releases" target="_blank" rel="noopener">Releases</a>
           </div>
         </nav>
-        <p class="copyright">© 2026 Redline · redlinez.org · Open source under the MIT License</p>
+        <p class="copyright">© 2026 Redlinez · redlinez.dev · Open source under the MIT License</p>
       </footer>
     </div>
   </main>

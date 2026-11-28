@@ -1,0 +1,53 @@
+{
+  "name": "redlinez-server",
+  "version": "0.1.0",
+  "description": "The Redlinez server: receives in-app UI feedback from the Redlinez SDK, stores it in SQLite, shows it in a live dashboard and serves it to AI agents over MCP.",
+  "type": "module",
+  "bin": {
+    "redlinez-server": "src/cli.js"
+  },
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "files": [
+    "src",
+    "public",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "start": "node src/cli.js",
+    "test": "node test/smoke.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "license": "MIT",
+  "author": "S Islam Rafi",
+  "homepage": "https://redlinez.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sislamrafi/redline.git",
+    "directory": "redlinez-server"
+  },
+  "keywords": [
+    "redlinez",
+    "feedback",
+    "bug-reporting",
+    "mcp",
+    "model-context-protocol",
+    "ai-agents",
+    "sqlite"
+  ],
+  "bugs": {
+    "url": "https://github.com/sislamrafi/redline/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

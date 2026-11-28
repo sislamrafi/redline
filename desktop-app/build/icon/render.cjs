@@ -1,4 +1,4 @@
-// Render the Redline SVG logos to PNG (and the macOS .icns) with Electron's own Chromium.
+// Render the Redlinez SVG logos to PNG (and the macOS .icns) with Electron's own Chromium.
 //   npx electron build/icon/render.cjs
 // Outputs (all in build/):
 //   icon/icon-1024.png        macOS-style app icon (white rounded square, shadow)

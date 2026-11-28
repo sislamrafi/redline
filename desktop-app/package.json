@@ -1,22 +1,22 @@
 {
-  "name": "redline",
+  "name": "redlinez",
   "version": "0.0.1-beta",
   "description": "A real-time visual feedback tool for AI-driven frontend development. Triggered by a hotkey, it lets you draw and annotate UI/UX changes directly on your screen—from layout fixes to styling tweaks. The Electron menu-bar app and built-in MCP server feed annotated screenshots straight to Claude or any AI agent to apply code changes instantly.",
   "type": "module",
   "main": "app/main.js",
   "bin": {
-    "redline-mcp": "mcp/server.js"
+    "redlinez-mcp": "mcp/server.js"
   },
   "scripts": {
     "app": "electron .",
     "mcp": "node mcp/server.js",
     "mac:build": "electron-builder --mac --config build/local-app.config.cjs",
-    "mac:install": "npm run mac:build && rm -rf /Applications/Redline.app && cp -R dist/local/mac-arm64/Redline.app /Applications/ && open /Applications/Redline.app",
+    "mac:install": "npm run mac:build && rm -rf /Applications/Redlinez.app /Applications/Redline.app && cp -R dist/local/mac-arm64/Redlinez.app /Applications/ && open /Applications/Redlinez.app",
     "dist": "electron-builder",
     "dist:mac": "electron-builder --mac",
     "dist:win": "electron-builder --win",
     "dist:linux": "electron-builder --linux",
-    "claude:command": "node -e \"const fs=require('fs'),os=require('os'),p=require('path');const d=p.join(os.homedir(),'.claude','commands');fs.mkdirSync(d,{recursive:true});fs.copyFileSync('claude/commands/redline.md',p.join(d,'redline.md'));console.log('Installed /redline for Claude Code →',p.join(d,'redline.md'))\""
+    "claude:command": "node -e \"const fs=require('fs'),os=require('os'),p=require('path');const d=p.join(os.homedir(),'.claude','commands');fs.mkdirSync(d,{recursive:true});fs.copyFileSync('claude/commands/redlinez.md',p.join(d,'redlinez.md'));console.log('Installed /redlinez for Claude Code →',p.join(d,'redlinez.md'))\""
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -45,7 +45,7 @@
   ],
   "build": {
     "appId": "com.redline.app",
-    "productName": "Redline",
+    "productName": "Redlinez",
     "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
     "directories": {
       "output": "dist",
@@ -81,12 +81,12 @@
       ],
       "extendInfo": {
         "LSUIElement": true,
-        "NSScreenCaptureUsageDescription": "Redline captures your screen so you can mark up UI changes.",
-        "NSAppleEventsUsageDescription": "Redline reads the frontmost window title and browser URL to give context to your markups."
+        "NSScreenCaptureUsageDescription": "Redlinez captures your screen so you can mark up UI changes.",
+        "NSAppleEventsUsageDescription": "Redlinez reads the frontmost window title and browser URL to give context to your markups."
       }
     },
     "dmg": {
-      "title": "Redline ${version}"
+      "title": "Redlinez ${version}"
     },
     "win": {
       "icon": "build/icon/icon-flat-1024.png",

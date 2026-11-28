@@ -18,8 +18,8 @@ import {
 } from '../shared/store.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const HOTKEY = process.env.REDLINE_HOTKEY || process.env.ANNOTATE_HOTKEY || 'Alt+Shift+M';
-const HISTORY_HOTKEY = process.env.REDLINE_HISTORY_HOTKEY || process.env.ANNOTATE_HISTORY_HOTKEY || 'Alt+Shift+H';
+const HOTKEY = process.env.REDLINEZ_HOTKEY || process.env.REDLINE_HOTKEY || process.env.ANNOTATE_HOTKEY || 'Alt+Shift+M';
+const HISTORY_HOTKEY = process.env.REDLINEZ_HISTORY_HOTKEY || process.env.REDLINE_HISTORY_HOTKEY || process.env.ANNOTATE_HISTORY_HOTKEY || 'Alt+Shift+H';
 const SELFTEST = process.argv.includes('--selftest');
 const pretty = (k) => k.replace('Alt', '⌥').replace('Shift', '⇧').replace('CommandOrControl', '⌘').replaceAll('+', '');
 
@@ -28,7 +28,7 @@ let overlay = null;
 let dash = null; // the History window
 let busy = false;
 
-app.setName('Redline');
+app.setName('Redlinez');
 if (!SELFTEST && !app.requestSingleInstanceLock()) {
   app.quit();
 }
@@ -43,16 +43,16 @@ app.whenReady().then(async () => {
   if (SELFTEST) return runSelfTest();
 
   tray = new Tray(trayIcon());
-  tray.setToolTip('Redline');
+  tray.setToolTip('Redlinez');
   refreshTrayMenu();
   watchStore();
 
   for (const [key, fn] of [[HOTKEY, startCapture], [HISTORY_HOTKEY, () => openDashboard()]]) {
     const ok = globalShortcut.register(key, fn);
-    console.log(ok ? `[redline] hotkey ${key} registered` : `[redline] could not register ${key} (in use?)`);
+    console.log(ok ? `[redlinez] hotkey ${key} registered` : `[redlinez] could not register ${key} (in use?)`);
   }
-  console.log(`[redline] requests saved under ${REQUESTS_DIR}`);
-  if (process.platform === 'darwin') console.log(`[redline] screen recording permission: ${systemPreferences.getMediaAccessStatus('screen')}`);
+  console.log(`[redlinez] requests saved under ${REQUESTS_DIR}`);
+  if (process.platform === 'darwin') console.log(`[redlinez] screen recording permission: ${systemPreferences.getMediaAccessStatus('screen')}`);
   if (process.argv.includes('--capture')) startCapture();
   if (process.argv.includes('--history')) openDashboard();
   // First launch: open History with the setup guide (connect your agent).
@@ -109,7 +109,7 @@ function watchStore() {
         dash?.webContents.send('history:changed');
       }, 250);
     });
-  } catch (err) { console.warn('[redline] cannot watch store', err.message); }
+  } catch (err) { console.warn('[redlinez] cannot watch store', err.message); }
   // The MCP server writes agents.json when an agent connects or calls a tool.
   let a = null;
   try {
@@ -118,7 +118,7 @@ function watchStore() {
       clearTimeout(a);
       a = setTimeout(() => dash?.webContents.send('agents:changed', readAgents()), 150);
     });
-  } catch (err) { console.warn('[redline] cannot watch agents', err.message); }
+  } catch (err) { console.warn('[redlinez] cannot watch agents', err.message); }
 }
 
 // ---------- context about what's on screen (best effort, never blocks capture) ----------
@@ -167,9 +167,9 @@ async function startCapture() {
     });
   } catch (err) {
     busy = false;
-    console.error('[redline] capture failed', err.message || err);
+    console.error('[redlinez] capture failed', err.message || err);
     if (err.message === 'PERMISSION') explainPermission();
-    else new Notification({ title: 'Redline: capture failed', body: String(err.message || err) }).show();
+    else new Notification({ title: 'Redlinez: capture failed', body: String(err.message || err) }).show();
   }
 }
 
@@ -198,7 +198,7 @@ function openDashboard(id, { setup = false } = {}) {
   const mac = process.platform === 'darwin';
   dash = new BrowserWindow({
     width: 1120, height: 760, minWidth: 780, minHeight: 520, show: false,
-    title: 'Redline — History', backgroundColor: '#171815',
+    title: 'Redlinez — History', backgroundColor: '#171815',
     ...(mac ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 18 } } : { autoHideMenuBar: true }),
     icon: mac ? undefined : path.join(__dirname, 'assets', 'tray-color@2x.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs') },
@@ -216,11 +216,11 @@ async function captureDisplay(display) {
     const src = sources.find((s) => String(s.display_id) === String(display.id)) || sources[0];
     if (src && !src.thumbnail.isEmpty()) return src.thumbnail.toPNG();
   } catch (err) {
-    console.warn('[redline] desktopCapturer failed, trying screencapture:', err.message);
+    console.warn('[redlinez] desktopCapturer failed, trying screencapture:', err.message);
   }
   // 2) macOS `screencapture` CLI (works when the launching app has the permission).
   if (process.platform === 'darwin') {
-    const file = path.join(app.getPath('temp'), `redline-${Date.now()}.png`);
+    const file = path.join(app.getPath('temp'), `redlinez-${Date.now()}.png`);
     const idx = screen.getAllDisplays().findIndex((d) => d.id === display.id) + 1;
     const ok = await new Promise((resolve) =>
       execFile('screencapture', ['-x', '-t', 'png', ...(idx > 0 ? ['-D', String(idx)] : []), file], { timeout: 8000 }, (err) => resolve(!err)));
@@ -235,9 +235,9 @@ async function captureDisplay(display) {
 
 function explainPermission() {
   const status = process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'n/a';
-  console.error(`[redline] screen recording permission status: ${status}`);
+  console.error(`[redlinez] screen recording permission status: ${status}`);
   new Notification({
-    title: 'Redline needs Screen Recording permission',
+    title: 'Redlinez needs Screen Recording permission',
     body: 'Turn on "Electron" in Privacy & Security → Screen & System Audio Recording, then quit & restart the app.',
   }).show();
   shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
@@ -323,9 +323,9 @@ ipcMain.handle('save', (_e, payload) => {
   refreshTrayMenu();
   if (!SELFTEST && !isUpdate) {
     overlay?.close();
-    new Notification({ title: 'Edit request saved', body: `${req.marks.length} mark(s) · ask Claude to "apply my latest Redline"` }).show();
+    new Notification({ title: 'Edit request saved', body: `${req.marks.length} mark(s) · ask Claude to "apply my latest Redlinez"` }).show();
   }
-  console.log(`[redline] ${isUpdate ? 'updated' : 'saved'} ${req.id} → ${requestDir(req.id)}`);
+  console.log(`[redlinez] ${isUpdate ? 'updated' : 'saved'} ${req.id} → ${requestDir(req.id)}`);
   return { id: req.id, request: req };
 });
 ipcMain.on('cancel', () => overlay?.close());
@@ -368,7 +368,7 @@ ipcMain.handle('reveal', (_e, id) => { shell.openPath(requestDir(id)); return tr
 
 // ---------- setup: connect an agent ----------
 const MCP_SERVER = path.resolve(__dirname, '..', 'mcp', 'server.js');
-const CLAUDE_COMMAND = path.resolve(__dirname, '..', 'claude', 'commands', 'redline.md');
+const CLAUDE_COMMAND = path.resolve(__dirname, '..', 'claude', 'commands', 'redlinez.md');
 ipcMain.handle('setup:info', () => ({
   serverPath: MCP_SERVER.split(path.sep).join('/'), // forward slashes work in every config file and shell
   serverExists: fs.existsSync(MCP_SERVER),
@@ -382,12 +382,17 @@ ipcMain.handle('setup:info', () => ({
 ipcMain.handle('setup:done', (_e, patch = {}) => writeSettings({ setupDone: true, ...patch }));
 ipcMain.handle('setup:settings', (_e, patch = {}) => writeSettings(patch));
 ipcMain.handle('agents:list', () => readAgents());
-// Copies the /redline slash command into ~/.claude/commands for Claude Code.
+// Copies the /redlinez slash command into ~/.claude/commands for Claude Code.
 ipcMain.handle('setup:install-claude-command', () => {
   const dir = path.join(app.getPath('home'), '.claude', 'commands');
   fs.mkdirSync(dir, { recursive: true });
-  fs.copyFileSync(CLAUDE_COMMAND, path.join(dir, 'redline.md'));
-  return path.join(dir, 'redline.md');
+  fs.copyFileSync(CLAUDE_COMMAND, path.join(dir, 'redlinez.md'));
+  // Remove the command this app installed under its old name (/redline), but never a file the user wrote.
+  try {
+    const old = path.join(dir, 'redline.md');
+    if (fs.readFileSync(old, 'utf8').startsWith('---\ndescription: Redline — apply / list / check my screen markups')) fs.rmSync(old);
+  } catch { /* no old command */ }
+  return path.join(dir, 'redlinez.md');
 });
 ipcMain.handle('open-external', (_e, url) => { if (/^(https?|cursor|vscode):/.test(url)) shell.openExternal(url); return true; });
 

@@ -22,11 +22,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest      # Redline-x.y.z-mac-arm64.dmg + Redline-x.y.z-mac-x64.dmg
+          - os: macos-latest      # Redlinez-x.y.z-mac-arm64.dmg + Redlinez-x.y.z-mac-x64.dmg
             target: --mac
-          - os: windows-latest    # Redline-x.y.z-win-x64.exe (NSIS installer)
+          - os: windows-latest    # Redlinez-x.y.z-win-x64.exe (NSIS installer)
             target: --win
-          - os: ubuntu-latest     # Redline-x.y.z-linux-x86_64.AppImage + Redline-x.y.z-linux-amd64.deb
+          - os: ubuntu-latest     # Redlinez-x.y.z-linux-x86_64.AppImage + Redlinez-x.y.z-linux-amd64.deb
             target: --linux
     runs-on: ${{ matrix.os }}
     defaults:
@@ -46,7 +46,7 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - uses: actions/upload-artifact@v4
         with:
-          name: redline-${{ runner.os }}
+          name: redlinez-${{ runner.os }}
           path: |
             desktop-app/dist/*.dmg
             desktop-app/dist/*.exe
@@ -68,7 +68,7 @@ jobs:
         with:
           draft: true
           prerelease: ${{ contains(github.ref_name, '-') }}
-          name: Redline ${{ github.ref_name }}
+          name: Redlinez ${{ github.ref_name }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: installers/*

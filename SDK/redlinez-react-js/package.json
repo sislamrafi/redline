@@ -1,0 +1,63 @@
+{
+  "name": "redlinez-react-js",
+  "version": "0.1.0",
+  "description": "In-app visual feedback for React and Next.js: people mark elements on the live page, and the marks go to a Redlinez server where AI agents can fix them.",
+  "type": "module",
+  "main": "./src/index.js",
+  "module": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./core": {
+      "types": "./src/core.d.ts",
+      "default": "./src/core.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "redlinez-react-js": "bin/init.js"
+  },
+  "files": [
+    "src",
+    "bin",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "test": "node --check src/core.js && node --check src/describe.js && node --check src/capture.js && node --check src/diagnostics.js && node --check src/index.js && node --check bin/init.js"
+  },
+  "peerDependencies": {
+    "react": ">=17"
+  },
+  "dependencies": {
+    "modern-screenshot": "^4.6.0"
+  },
+  "license": "MIT",
+  "author": "S Islam Rafi",
+  "homepage": "https://redlinez.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sislamrafi/redline.git",
+    "directory": "SDK/redlinez-react-js"
+  },
+  "keywords": [
+    "redlinez",
+    "feedback",
+    "bug-reporting",
+    "annotation",
+    "react",
+    "nextjs",
+    "mcp",
+    "ai-agents"
+  ],
+  "bugs": {
+    "url": "https://github.com/sislamrafi/redline/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

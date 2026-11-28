@@ -24,6 +24,14 @@
         "portfolio-website"
       ],
       "port": 5179
+    },
+    {
+      "name": "redlinez-server",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "redlinez-server/src/cli.js"
+      ],
+      "port": 4480
     }
   ]
 }
