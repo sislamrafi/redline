@@ -499,6 +499,7 @@ async function signOut() { await api('/api/logout', { method: 'POST' }); locatio
 
 function renderNav() {
   $('nav').hidden = false;
+  $('live').hidden = false;
   document.querySelector('[data-page="users"]').hidden = !isAdmin();
   const me = state.me;
   $('whoami').textContent = me.user ? `${me.user.name || me.user.email}${me.role === 'admin' ? ' · admin' : ''}` : me.open ? 'local' : me.role === 'admin' ? 'admin token' : me.project ? `project: ${me.project.name}` : '';
