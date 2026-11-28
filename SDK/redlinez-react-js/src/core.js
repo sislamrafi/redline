@@ -1,15 +1,36 @@
 // The Redlinez overlay: framework-free, lives in a Shadow DOM so the page's CSS cannot touch it.
-// People click an element or drag a box, write what should change, and send. Each mark is posted
-// to a Redlinez server together with the element's selector, React component and a screenshot.
+// A floating "Redline" button starts marking mode. People select elements, drag boxes, draw
+// freehand, draw arrows and place text labels, comment on each mark and send. Every submission
+// goes through an offline outbox first and is removed only once the Redlinez server confirms it.
 
-import { describeElement, isMasked } from './describe.js';
+import { describeElement } from './describe.js';
 import { installDiagnostics, readDiagnostics } from './diagnostics.js';
+import { ACCENT, bboxOf, simplify, pathLength, svgPath, markBounds } from './shapes.js';
+import { createOutbox, openBackend, classifyResponse, newClientId } from './outbox.js';
 
-export const SDK_VERSION = '0.1.1';
+export const SDK_VERSION = '0.2.0';
 export const LOCAL_SERVER = 'http://localhost:4480';
 export const CLOUD_SERVER = 'https://api.redlinez.dev';
 const HOST_TAG = 'redlinez-root';
 const DRAG_PX = 6;
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+const ICONS = {
+  select: '<path d="M4 3l7 17 2.2-7.3L20 10.5z"/>',
+  pen: '<path d="M4 20c3-1 4-3 6-6s4-7 7-9 3 2 1 4-6 6-8 9-3 3-6 2z"/>',
+  arrow: '<path d="M5 19L19 5M9 5h10v10"/>',
+  text: '<path d="M5 6V4h14v2M12 4v16M9 20h6"/>',
+  grip: '<g fill="currentColor" stroke="none"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></g>',
+  undo: '<path d="M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3"/>',
+  hide: '<path d="M3 3l18 18M10.6 5.1A9.9 9.9 0 0122 12a15 15 0 01-3 3.8M6.6 6.6A15 15 0 002 12s4 7 10 7a9.6 9.6 0 004.2-1M9.9 9.9a3 3 0 004.2 4.2"/>',
+};
+const TOOLS = [
+  { id: 'select', label: 'Select', key: 'v', hint: 'Click an element, or drag a box. ↑/↓ picks the parent/child.' },
+  { id: 'pen', label: 'Draw', key: 'p', hint: 'Draw freehand around what you mean.' },
+  { id: 'arrow', label: 'Arrow', key: 'a', hint: 'Drag from where to where. The head points at the target.' },
+  { id: 'text', label: 'Text', key: 't', hint: 'Click where the text should go, then type.' },
+  { id: 'hide', label: 'Hide', key: 'h', hint: 'Drag over anything private. It is blacked out in the screenshot.' },
+];
 
 const CSS_TEXT = `
 :host { all: initial; }
@@ -17,28 +38,50 @@ const CSS_TEXT = `
 [hidden] { display: none !important; }
 .rz { font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color: #1f211d; }
 button { font: inherit; cursor: pointer; }
-button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid #f0452b; outline-offset: 2px; }
-.launch { position: fixed; left: 0; top: 0; z-index: 2147483646; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; display: flex; align-items: center; gap: 7px; padding: 9px 14px 9px 11px;
+button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid ${ACCENT}; outline-offset: 2px; }
+svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.launch { position: fixed; left: 0; top: 0; z-index: 2147483646; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab;
+  display: flex; align-items: center; gap: 7px; padding: 9px 14px 9px 11px;
   border: 0; border-radius: 999px; background: #1f211d; color: #fff; font-weight: 600; box-shadow: 0 4px 18px rgb(0 0 0 / .28); }
-.launch.dragging { cursor: grabbing; box-shadow: 0 8px 28px rgb(0 0 0 / .38); }
 .launch:hover { background: #000; }
-.dot { width: 10px; height: 10px; border-radius: 50%; background: #f0452b; }
+.launch.dragging { cursor: grabbing; box-shadow: 0 8px 28px rgb(0 0 0 / .38); }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: ${ACCENT}; }
+.pending { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: #fff; color: #1f211d; font-size: 11.5px; font-weight: 700; display: grid; place-items: center; }
 .layer { position: fixed; inset: 0; z-index: 2147483645; cursor: crosshair; touch-action: none; }
-.hover { position: fixed; pointer-events: none; border: 2px solid #f0452b; background: rgb(240 69 43 / .10); border-radius: 3px; }
-.tag { position: fixed; pointer-events: none; background: #1f211d; color: #fff; font-size: 11.5px; padding: 2px 7px; border-radius: 5px; white-space: nowrap; max-width: 60vw; overflow: hidden; text-overflow: ellipsis; }
-.drag { position: fixed; pointer-events: none; border: 2px dashed #f0452b; background: rgb(240 69 43 / .10); }
-.mark { position: fixed; pointer-events: none; border: 2.5px solid #f0452b; border-radius: 3px; z-index: 2147483646; }
-.badge { position: absolute; top: -13px; left: -13px; width: 26px; height: 26px; border-radius: 50%; border: 2px solid #fff; background: #f0452b; color: #fff;
+.layer.text { cursor: text; }
+.ink { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 2147483646; overflow: visible; }
+.ink path { fill: none; stroke: ${ACCENT}; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.ink path.preview { opacity: .85; }
+.hover { position: fixed; pointer-events: none; border: 2px solid ${ACCENT}; background: rgb(240 69 43 / .10); border-radius: 3px; z-index: 2147483646; }
+.tag { position: fixed; pointer-events: none; background: #1f211d; color: #fff; font-size: 11.5px; padding: 2px 7px; border-radius: 5px; white-space: nowrap; max-width: 70vw; overflow: hidden; text-overflow: ellipsis; z-index: 2147483646; }
+.redact { position: fixed; z-index: 2147483646; background: #111; border-radius: 2px; pointer-events: none; }
+.redact button { position: absolute; top: -10px; right: -10px; width: 20px; height: 20px; border-radius: 50%; border: 2px solid #fff; background: #111; color: #fff; font-size: 12px; line-height: 1; padding: 0; pointer-events: auto; }
+.drag { position: fixed; pointer-events: none; border: 2px dashed ${ACCENT}; background: rgb(240 69 43 / .10); z-index: 2147483646; }
+.mark { position: fixed; pointer-events: none; z-index: 2147483646; }
+.mark.outline { border: 2.5px solid ${ACCENT}; border-radius: 3px; }
+.label { position: fixed; pointer-events: none; z-index: 2147483646; background: rgb(255 255 255 / .95); border: 1.5px solid ${ACCENT}; color: ${ACCENT};
+  font: 600 15px/1.3 system-ui, sans-serif; padding: 6px; white-space: pre; border-radius: 2px; }
+.badge { position: absolute; top: -13px; left: -13px; width: 26px; height: 26px; border-radius: 50%; border: 2px solid #fff; background: ${ACCENT}; color: #fff;
   font-weight: 700; font-size: 13px; display: grid; place-items: center; pointer-events: auto; padding: 0; box-shadow: 0 1px 4px rgb(0 0 0 / .3); }
-.bar { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 2147483647; display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 24px);
-  padding: 8px 8px 8px 14px; background: #1f211d; color: #fff; border-radius: 14px; box-shadow: 0 6px 24px rgb(0 0 0 / .35); cursor: default; }
-.hint { white-space: nowrap; font-size: 13px; }
-.count { color: #ffb4a6; font-weight: 600; white-space: nowrap; font-size: 13px; }
-.note { width: 210px; min-width: 60px; flex: 1 1 auto; border: 1px solid #55584f; background: #2b2d28; color: #fff; border-radius: 9px; padding: 6px 9px; font: inherit; }
+.bar { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 2147483647; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: max-content; max-width: calc(100vw - 24px);
+  padding: 8px; background: #1f211d; color: #fff; border-radius: 14px; box-shadow: 0 6px 24px rgb(0 0 0 / .35); cursor: default; }
+.bar.moved { transform: none; bottom: auto; }
+.grip { display: grid; place-items: center; align-self: stretch; width: 24px; border: 0; padding: 0; background: transparent; color: #8f9288; cursor: grab; touch-action: none; border-radius: 7px; }
+.grip:hover { color: #fff; background: #2b2d28; }
+.grip.dragging { cursor: grabbing; color: #fff; }
+.tools { display: flex; gap: 2px; background: #2b2d28; border-radius: 10px; padding: 2px; }
+.tool { display: flex; align-items: center; gap: 6px; border: 0; background: transparent; color: #d9dbd2; border-radius: 8px; padding: 6px 9px; font-size: 13px; }
+.tool[aria-pressed="true"] { background: #fff; color: #1f211d; }
+.tool:hover:not([aria-pressed="true"]) { background: #3a3c36; }
+.count { color: #ffb4a6; font-weight: 600; white-space: nowrap; font-size: 13px; padding: 0 2px; }
+.note { width: 190px; min-width: 60px; flex: 1 1 140px; border: 1px solid #55584f; background: #2b2d28; color: #fff; border-radius: 9px; padding: 6px 9px; font: inherit; }
 .note::placeholder { color: #a9ac9f; }
-.btn { border: 1px solid #55584f; background: transparent; color: #fff; border-radius: 9px; padding: 6px 12px; white-space: nowrap; }
-.btn.send { background: #f0452b; border-color: #f0452b; font-weight: 600; }
+.btn { display: flex; align-items: center; gap: 6px; border: 1px solid #55584f; background: transparent; color: #fff; border-radius: 9px; padding: 6px 12px; white-space: nowrap; }
+.btn.icon { padding: 6px 8px; }
+.btn.send { background: ${ACCENT}; border-color: ${ACCENT}; font-weight: 600; }
 .btn:disabled { opacity: .45; cursor: default; }
+.hint { position: fixed; left: 50%; transform: translateX(-50%); z-index: 2147483647; background: rgb(31 33 29 / .9); color: #fff; font-size: 12.5px;
+  padding: 5px 11px; border-radius: 8px; pointer-events: none; white-space: nowrap; max-width: calc(100vw - 24px); overflow: hidden; text-overflow: ellipsis; }
 .pop { position: fixed; z-index: 2147483647; width: 300px; max-width: calc(100vw - 16px); background: #fff; border: 1px solid #d3d4cb; border-radius: 12px; padding: 10px;
   box-shadow: 0 8px 30px rgb(0 0 0 / .28); cursor: default; }
 .pop .what { font-size: 12px; color: #6b6e66; margin-bottom: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -46,10 +89,12 @@ button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px
 .pop .row { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; }
 .pop .btn { color: #1f211d; border-color: #d3d4cb; }
 .pop .btn.send { color: #fff; }
+.pop .keys { font-size: 11.5px; color: #8a8d84; margin-top: 6px; }
 .toast { position: fixed; bottom: 76px; left: 50%; transform: translateX(-50%); z-index: 2147483647; background: #1f211d; color: #fff; padding: 10px 16px; border-radius: 10px;
   box-shadow: 0 6px 24px rgb(0 0 0 / .35); max-width: calc(100vw - 24px); }
 .toast.err { background: #a3261a; }
-@media (max-width: 640px) { .hint { display: none; } .note { width: 110px; } }
+.toast.warn { background: #7a5410; }
+@media (max-width: 720px) { .tool span { display: none; } .note { flex-basis: 100%; order: 9; } .hint { display: none; } }
 @media (prefers-reduced-motion: no-preference) { .launch { transition: background .15s; } }
 `;
 
@@ -65,6 +110,14 @@ function el(tag, props = {}, ...kids) {
   node.append(...kids.filter(Boolean));
   return node;
 }
+function icon(name) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'i');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = ICONS[name]; // constant markup defined above, never user input
+  return svg;
+}
 
 function parseHotkey(spec) {
   if (!spec) return null;
@@ -74,6 +127,10 @@ function parseHotkey(spec) {
 }
 const hotkeyHit = (h, e) => h && e.altKey === h.alt && e.shiftKey === h.shift && e.ctrlKey === h.ctrl && e.metaKey === h.meta &&
   (e.code === `Key${h.key.toUpperCase()}` || e.key.toLowerCase() === h.key);
+const isTyping = (e) => {
+  const t = e.composedPath?.()[0] || e.target;
+  return Boolean(t && (t.isContentEditable || /^(input|textarea|select)$/i.test(t.localName || '')));
+};
 
 const storage = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -83,7 +140,7 @@ const storage = {
 function anonId() {
   let id = storage.get('redlinez_anon_id');
   if (!id) {
-    id = `anon-${(crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`).slice(0, 18)}`;
+    id = `anon-${newClientId().slice(0, 18)}`;
     storage.set('redlinez_anon_id', id);
   }
   return id;
@@ -115,10 +172,29 @@ export async function fetchRemoteConfig({ serverUrl, projectKey, invite }) {
   }
 }
 
+/** POST one submission. Never throws: resolves to the outbox's { ok, result | retry, error }. */
+export async function postSubmission({ serverUrl, projectKey }, payload, timeoutMs = 30000) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${serverUrl}/api/requests`, {
+      method: 'POST', signal: ctl.signal,
+      headers: { 'Content-Type': 'application/json', ...(payload.clientId ? { 'Idempotency-Key': payload.clientId } : {}), ...(projectKey ? { 'X-Redlinez-Key': projectKey } : {}) },
+      body: JSON.stringify(payload),
+    });
+    const body = await res.json().catch(() => ({}));
+    return classifyResponse(res.status, body);
+  } catch (e) {
+    return { ok: false, retry: 'soon', error: e?.name === 'AbortError' ? 'timed out' : `cannot reach ${serverUrl}` };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
- * Mount the overlay. Returns { open, close, setUser, destroy }.
+ * Mount the overlay. Returns { open, close, setUser, flush, pending, destroy }.
  * options: serverUrl, projectKey, mode ('dev' | 'team' | 'public'), user, userSignature, invite,
- *          hotkey ('alt+shift+f'), position ('right' | 'left'), label, build, maskInputs, screenshot
+ *          hotkey ('alt+shift+r'), position ('right' | 'left'), label ('Redline'), build, maskInputs, screenshot
  */
 export function mountRedlinez(options = {}) {
   if (typeof window === 'undefined' || typeof document === 'undefined') return null;
@@ -126,7 +202,7 @@ export function mountRedlinez(options = {}) {
   installDiagnostics();
 
   const opt = {
-    mode: 'dev', hotkey: 'alt+shift+f', position: 'right', label: 'Feedback', maskInputs: true, screenshot: true,
+    mode: 'dev', hotkey: 'alt+shift+r', position: 'right', label: 'Redline', maskInputs: true, screenshot: true,
     ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)),
   };
   opt.serverUrl = String(opt.serverUrl || (opt.mode === 'dev' ? LOCAL_SERVER : CLOUD_SERVER)).replace(/\/+$/, '');
@@ -144,33 +220,53 @@ export function mountRedlinez(options = {}) {
   // Keys typed into our fields must not trigger the app's own shortcuts.
   for (const type of ['keydown', 'keyup', 'keypress']) ui.addEventListener(type, (e) => e.stopPropagation());
 
-  const state = { active: false, sending: false, marks: [], editing: null, down: null, hoverEl: null, raf: 0, toastTimer: 0 };
+  const state = {
+    active: false, sending: false, tool: 'select', marks: [], redactions: [], order: [], editing: null, down: null,
+    hoverEl: null, hoverStack: [], hoverLock: null, lastPointer: { x: 0, y: 0 }, raf: 0, toastTimer: 0, pending: 0, destroyed: false,
+  };
 
   // ---------- pieces ----------
+  const pendingBadge = el('span', { class: 'pending', hidden: true });
   const launch = el('button', {
     class: 'launch', type: 'button', 'aria-label': `${opt.label}: mark what should change`,
     title: `Click to mark what should change${opt.hotkey ? ` (${opt.hotkey})` : ''}. Drag to move.`,
-  }, el('span', { class: 'dot' }), el('span', { text: opt.label }));
+  }, el('span', { class: 'dot' }), el('span', { text: opt.label }), pendingBadge);
   const hoverBox = el('div', { class: 'hover', hidden: true });
   const hoverTag = el('div', { class: 'tag', hidden: true });
   const dragBox = el('div', { class: 'drag', hidden: true });
+  const ink = document.createElementNS(SVG_NS, 'svg');
+  ink.setAttribute('class', 'ink');
+  ink.setAttribute('aria-hidden', 'true');
+  ink.style.display = 'none';
+  const preview = document.createElementNS(SVG_NS, 'path');
+  preview.setAttribute('class', 'preview');
   const marksBox = el('div');
   const layer = el('div', { class: 'layer', hidden: true });
+  const toolButtons = {};
+  const tools = el('div', { class: 'tools', role: 'group', 'aria-label': 'Tools' }, ...TOOLS.map((t) => {
+    toolButtons[t.id] = el('button', { class: 'tool', type: 'button', 'aria-pressed': 'false', title: `${t.label} (${t.key.toUpperCase()})`, onclick: () => setTool(t.id) },
+      icon(t.id), el('span', { text: t.label }));
+    return toolButtons[t.id];
+  }));
   const count = el('span', { class: 'count' });
   const noteInput = el('input', { class: 'note', type: 'text', placeholder: 'Overall note (optional)', 'aria-label': 'Overall note', maxlength: '2000' });
+  const undoBtn = el('button', { class: 'btn icon', type: 'button', title: 'Undo last mark (Ctrl/⌘+Z)', 'aria-label': 'Undo last mark', onclick: () => undo() }, icon('undo'));
   const sendBtn = el('button', { class: 'btn send', type: 'button', text: 'Send', onclick: () => send() });
   const cancelBtn = el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => close() });
-  const bar = el('div', { class: 'bar', hidden: true, role: 'toolbar', 'aria-label': 'Redlinez feedback' },
-    el('span', { class: 'hint', text: 'Click an element or drag a box' }), count, noteInput, sendBtn, cancelBtn);
+  const grip = el('button', { class: 'grip', type: 'button', title: 'Drag to move the toolbar', 'aria-label': 'Move the toolbar' }, icon('grip'));
+  const bar = el('div', { class: 'bar', hidden: true, role: 'toolbar', 'aria-label': 'Redline tools' }, grip, tools, count, noteInput, undoBtn, sendBtn, cancelBtn);
+  const hint = el('div', { class: 'hint', hidden: true });
   const pop = el('div', { class: 'pop', hidden: true, role: 'dialog', 'aria-label': 'Comment for this mark' });
   const toast = el('div', { class: 'toast', hidden: true, role: 'status' });
-  ui.append(launch, layer, hoverBox, hoverTag, dragBox, marksBox, bar, pop, toast);
+  ui.append(launch, layer, ink, hoverBox, hoverTag, dragBox, marksBox, hint, bar, pop, toast);
   noteInput.addEventListener('input', refresh);
   for (const node of [bar, pop]) node.addEventListener('pointerdown', (e) => e.stopPropagation());
 
   const show = (node, on) => { node.hidden = !on; };
   const place = (node, r) => Object.assign(node.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
   const rectOf = (node) => { const b = node.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; };
+  const toPage = (p) => ({ x: p.x + window.scrollX, y: p.y + window.scrollY });
+  const toView = (p) => ({ x: p.x - window.scrollX, y: p.y - window.scrollY });
 
   // ---------- the floating button: click to start marking, drag to move ----------
   // Its place is kept per site as a share of the window, so it lands in the same spot after a resize.
@@ -197,7 +293,7 @@ export function mountRedlinez(options = {}) {
     if (e.button !== 0) return;
     btn.press = { id: e.pointerId, dx: e.clientX - btn.x, dy: e.clientY - btn.y, sx: e.clientX, sy: e.clientY };
     btn.moved = false;
-    launch.setPointerCapture?.(e.pointerId);
+    try { launch.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
   });
   launch.addEventListener('pointermove', (e) => {
     const p = btn.press;
@@ -213,9 +309,7 @@ export function mountRedlinez(options = {}) {
     launch.classList.remove('dragging');
     if (btn.moved) {
       const w = launch.offsetWidth, h = launch.offsetHeight;
-      storage.set(BUTTON_KEY, JSON.stringify({
-        fx: btn.x / Math.max(1, window.innerWidth - w), fy: btn.y / Math.max(1, window.innerHeight - h),
-      }));
+      storage.set(BUTTON_KEY, JSON.stringify({ fx: btn.x / Math.max(1, window.innerWidth - w), fy: btn.y / Math.max(1, window.innerHeight - h) }));
     }
   };
   launch.addEventListener('pointerup', endPress);
@@ -226,12 +320,101 @@ export function mountRedlinez(options = {}) {
     open();
   });
 
-  function say(text, isError) {
+  // ---------- the toolbar: drag the grip to move it out of the way ----------
+  const BAR_KEY = 'redlinez_bar_pos';
+  const barDrag = { press: null };
+  function placeBar(x, y) {
+    const w = bar.offsetWidth, h = bar.offsetHeight;
+    bar.classList.add('moved');
+    bar.style.left = `${Math.round(Math.min(Math.max(EDGE, x), Math.max(EDGE, window.innerWidth - w - EDGE)))}px`;
+    bar.style.top = `${Math.round(Math.min(Math.max(EDGE, y), Math.max(EDGE, window.innerHeight - h - EDGE)))}px`;
+    placeHint();
+  }
+  function homeBar() {
+    let saved = null;
+    try { saved = JSON.parse(storage.get(BAR_KEY) || 'null'); } catch { /* ignore */ }
+    if (saved && Number.isFinite(saved.fx) && Number.isFinite(saved.fy)) {
+      placeBar(saved.fx * (window.innerWidth - bar.offsetWidth), saved.fy * (window.innerHeight - bar.offsetHeight));
+    } else {
+      bar.classList.remove('moved');
+      bar.style.left = '';
+      bar.style.top = '';
+      placeHint();
+    }
+  }
+  // The hint sits just above the toolbar, or below it when the toolbar is near the top.
+  function placeHint() {
+    const b = bar.getBoundingClientRect();
+    if (!b.width) return;
+    Object.assign(hint.style, { left: `${b.left + b.width / 2}px`, top: `${b.top > 48 ? b.top - 36 : b.bottom + 8}px` });
+  }
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const b = bar.getBoundingClientRect();
+    barDrag.press = { id: e.pointerId, dx: e.clientX - b.left, dy: e.clientY - b.top };
+    grip.classList.add('dragging');
+    try { grip.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
+    e.preventDefault();
+  });
+  grip.addEventListener('pointermove', (e) => {
+    const p = barDrag.press;
+    if (p && p.id === e.pointerId) placeBar(e.clientX - p.dx, e.clientY - p.dy);
+  });
+  const endBarDrag = (e) => {
+    if (!barDrag.press || barDrag.press.id !== e.pointerId) return;
+    barDrag.press = null;
+    grip.classList.remove('dragging');
+    const b = bar.getBoundingClientRect();
+    storage.set(BAR_KEY, JSON.stringify({ fx: b.left / Math.max(1, window.innerWidth - b.width), fy: b.top / Math.max(1, window.innerHeight - b.height) }));
+  };
+  grip.addEventListener('pointerup', endBarDrag);
+  grip.addEventListener('pointercancel', endBarDrag);
+  // Keyboard: arrow keys on the focused grip move the toolbar too.
+  grip.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 40 : 10;
+    const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    const b = bar.getBoundingClientRect();
+    placeBar(b.left + d[0], b.top + d[1]);
+    const nb = bar.getBoundingClientRect();
+    storage.set(BAR_KEY, JSON.stringify({ fx: nb.left / Math.max(1, window.innerWidth - nb.width), fy: nb.top / Math.max(1, window.innerHeight - nb.height) }));
+  });
+
+  // ---------- offline outbox ----------
+  let outbox = null;
+  async function updatePending() {
+    if (!outbox || state.destroyed) return;
+    state.pending = await outbox.count();
+    pendingBadge.textContent = String(state.pending);
+    show(pendingBadge, state.pending > 0);
+    if (!launch.hidden && !btn.press) homeButton(); // the badge makes the button wider: keep it on screen
+    launch.title = state.pending
+      ? `${state.pending} waiting to be sent to the Redlinez server. Click to mark what should change. Drag to move.`
+      : `Click to mark what should change${opt.hotkey ? ` (${opt.hotkey})` : ''}. Drag to move.`;
+  }
+  const outboxReady = openBackend().then((backend) => {
+    outbox = createOutbox({ backend, send: (payload) => postSubmission(opt, payload), onChange: updatePending });
+    updatePending();
+    setTimeout(() => { if (!state.destroyed) flush({ force: true }); }, 1200); // anything left from earlier visits
+    return outbox;
+  });
+  async function flush(o) {
+    const box = outbox || (await outboxReady);
+    const res = await box.flush(o);
+    for (const s of res.sent) opt.onSent?.(s.result);
+    return res;
+  }
+  const retryTimer = setInterval(() => { if (state.pending > 0) flush(); }, 20000);
+  const onOnline = () => flush({ force: true });
+  const onVisible = () => { if (document.visibilityState === 'visible' && state.pending > 0) flush(); };
+
+  function say(text, kind) {
     toast.textContent = text;
-    toast.className = `toast${isError ? ' err' : ''}`;
+    toast.className = `toast${kind ? ` ${kind}` : ''}`;
     show(toast, true);
     clearTimeout(state.toastTimer);
-    state.toastTimer = setTimeout(() => show(toast, false), isError ? 7000 : 3500);
+    state.toastTimer = setTimeout(() => show(toast, false), kind ? 7000 : 3500);
   }
 
   // The page element under the pointer, ignoring our own overlay.
@@ -241,140 +424,281 @@ export function mountRedlinez(options = {}) {
     }
     return document.body;
   }
+  // The smallest element that holds the whole rectangle (viewport coordinates).
+  function elementAround(r) {
+    let target = pageElementAt(r.x + r.w / 2, r.y + r.h / 2);
+    while (target.parentElement && target !== document.body) {
+      const b = rectOf(target);
+      if (b.x <= r.x + 2 && b.y <= r.y + 2 && b.x + b.w >= r.x + r.w - 2 && b.y + b.h >= r.y + r.h - 2) break;
+      target = target.parentElement;
+    }
+    return target;
+  }
 
-  // Where a mark is right now, in viewport pixels. Element marks follow their element.
-  function viewRect(m) {
-    if (m.el?.isConnected) return rectOf(m.el);
-    return { x: m.pageRect.x - window.scrollX, y: m.pageRect.y - window.scrollY, w: m.pageRect.w, h: m.pageRect.h };
+  // A mark in viewport coordinates, for drawing. Element marks follow their element.
+  function viewMark(m) {
+    if (m.el?.isConnected) return { ...m, rect: rectOf(m.el) };
+    const out = { ...m };
+    if (m.rect) out.rect = { ...m.rect, ...toView(m.rect) };
+    if (m.points) out.points = m.points.map(toView);
+    return out;
+  }
+
+  function renderMarks() {
+    while (ink.lastChild) ink.lastChild.remove();
+    ink.append(preview);
+    const boxes = [];
+    for (const m of state.marks) {
+      const v = viewMark(m);
+      const badge = el('button', { class: 'badge', type: 'button', text: String(m.n), 'aria-label': `Edit mark ${m.n}`, onclick: (e) => { e.stopPropagation(); edit(m); } });
+      if (m.type === 'pen' || m.type === 'arrow') {
+        const path = document.createElementNS(SVG_NS, 'path');
+        path.setAttribute('d', svgPath(v));
+        ink.append(path);
+        const p = v.points[0];
+        const holder = el('div', { class: 'mark' }, badge);
+        place(holder, { x: p.x, y: p.y, w: 0, h: 0 });
+        boxes.push(holder);
+      } else if (m.type === 'text') {
+        const p = v.points[0];
+        const label = el('div', { class: 'label', text: m.comment || ' ' }, badge);
+        Object.assign(label.style, { left: `${p.x}px`, top: `${p.y}px` });
+        boxes.push(label);
+      } else {
+        const box = el('div', { class: 'mark outline' }, badge);
+        place(box, v.rect);
+        boxes.push(box);
+      }
+    }
+    for (const r of state.redactions) {
+      const box = el('div', { class: 'redact' }, el('button', { type: 'button', text: '×', 'aria-label': 'Remove hidden area', title: 'Remove hidden area',
+        onclick: (e) => { e.stopPropagation(); state.redactions = state.redactions.filter((x) => x !== r); state.order = state.order.filter((x) => x !== r); refresh(); } }));
+      place(box, { ...r, ...toView(r) });
+      boxes.push(box);
+    }
+    marksBox.replaceChildren(...boxes);
   }
 
   function refresh() {
-    marksBox.replaceChildren(...state.marks.map((m) => {
-      const box = el('div', { class: 'mark' },
-        el('button', { class: 'badge', type: 'button', text: String(m.n), 'aria-label': `Edit mark ${m.n}`, onclick: (e) => { e.stopPropagation(); edit(m); } }));
-      place(box, viewRect(m));
-      m.box = box;
-      return box;
-    }));
-    count.textContent = state.marks.length ? `${state.marks.length} mark${state.marks.length === 1 ? '' : 's'}` : '';
-    sendBtn.disabled = state.sending || (!state.marks.length && !noteInput.value.trim());
+    renderMarks();
+    const n = state.marks.length;
+    count.textContent = n ? `${n} mark${n === 1 ? '' : 's'}` : '';
+    sendBtn.disabled = state.sending || (!n && !noteInput.value.trim());
+    undoBtn.disabled = !state.order.length || state.sending;
     sendBtn.textContent = state.sending ? 'Sending…' : 'Send';
+    for (const t of TOOLS) toolButtons[t.id].setAttribute('aria-pressed', String(state.tool === t.id));
   }
 
   function reposition() {
     cancelAnimationFrame(state.raf);
     state.raf = requestAnimationFrame(() => {
       if (!launch.hidden && !btn.press) homeButton();
-      for (const m of state.marks) if (m.box) place(m.box, viewRect(m));
+      if (state.active) { renderMarks(); if (!barDrag.press) homeBar(); }
       if (state.editing) placePop(state.editing);
     });
   }
 
+  function setTool(id) {
+    state.tool = id;
+    layer.classList.toggle('text', id === 'text');
+    show(hoverBox, false); show(hoverTag, false);
+    state.hoverLock = null;
+    hint.textContent = TOOLS.find((t) => t.id === id).hint;
+    show(hint, state.active);
+    placeHint();
+    refresh();
+  }
+
   // ---------- comment popover ----------
   function placePop(m) {
-    const r = viewRect(m);
+    const r = markBounds(viewMark(m));
     const w = Math.min(300, window.innerWidth - 16);
     const h = pop.offsetHeight || 170;
     let top = r.y + r.h + 10;
     if (top + h > window.innerHeight - 8) top = Math.max(8, r.y - h - 10);
-    if (top < 8 || (r.y < 8 && r.y + r.h > window.innerHeight - 8)) top = Math.max(8, window.innerHeight - h - 70);
+    if (top < 8 || (r.y < 8 && r.y + r.h > window.innerHeight - 8)) top = Math.max(8, window.innerHeight - h - 80);
     const left = Math.min(Math.max(8, r.x), window.innerWidth - w - 8);
     Object.assign(pop.style, { left: `${left}px`, top: `${top}px` });
   }
 
+  function describeMark(m) {
+    if (m.type === 'text') return 'Text on the page';
+    if (m.type === 'pen') return 'Drawing';
+    if (m.type === 'arrow') return `Arrow → ${m.target.component ? `<${m.target.component}> ` : ''}${m.target.tag}`;
+    if (m.type === 'box') return 'Drawn box';
+    return [m.target.component && `<${m.target.component}>`, m.target.tag, m.target.text && `“${m.target.text.slice(0, 40)}”`].filter(Boolean).join(' · ');
+  }
+
   function edit(m) {
     state.editing = m;
-    const area = el('textarea', { placeholder: 'What should change here?', 'aria-label': `Comment for mark ${m.n}`, maxlength: '4000' });
+    const isText = m.type === 'text';
+    const area = el('textarea', {
+      placeholder: isText ? 'Text to show on the page' : 'What should change here?',
+      'aria-label': isText ? `Text for mark ${m.n}` : `Comment for mark ${m.n}`, maxlength: isText ? '300' : '4000',
+    });
     area.value = m.comment;
-    const done = () => { m.comment = area.value.trim(); closePop(); };
+    if (isText) area.addEventListener('input', () => { m.comment = area.value; renderMarks(); });
+    const done = () => {
+      if (state.editing !== m) return;
+      m.comment = isText ? area.value.replace(/\s+$/, '') : area.value.trim();
+      closePop();
+      if (isText && !m.comment.trim()) { removeMark(m); refresh(); }
+    };
     area.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); done(); }
       if (e.key === 'Escape') { e.preventDefault(); done(); }
     });
-    const what = m.type === 'box' ? 'Drawn box' : [m.target.component && `<${m.target.component}>`, m.target.tag, m.target.text && `“${m.target.text.slice(0, 40)}”`].filter(Boolean).join(' · ');
+    state.commitEdit = done;
     pop.replaceChildren(
-      el('div', { class: 'what', text: `#${m.n} · ${what}` }), area,
+      el('div', { class: 'what', text: `#${m.n} · ${describeMark(m)}` }), area,
+      el('div', { class: 'keys', text: 'Enter to save · Shift+Enter for a new line' }),
       el('div', { class: 'row' },
-        el('button', { class: 'btn', type: 'button', text: 'Remove', onclick: () => { removeMark(m); closePop(); } }),
+        el('button', { class: 'btn', type: 'button', text: 'Remove', onclick: () => { state.editing = null; removeMark(m); closePop(); } }),
         el('button', { class: 'btn send', type: 'button', text: 'Done', onclick: done })));
     show(pop, true);
     placePop(m);
     area.focus();
   }
-  function closePop() { state.editing = null; show(pop, false); refresh(); }
+  function closePop() {
+    state.editing = null;
+    state.commitEdit = null;
+    // Give the keyboard back to the page, so tool shortcuts work again right away.
+    root.activeElement?.blur?.();
+    pop.replaceChildren();
+    show(pop, false);
+    refresh();
+  }
+  function commitEdit() { state.commitEdit?.(); }
   function removeMark(m) {
+    state.order = state.order.filter((x) => x !== m);
     state.marks = state.marks.filter((x) => x !== m);
     state.marks.forEach((x, i) => { x.n = i + 1; });
   }
+  function undo() {
+    if (state.editing) closePop();
+    const last = state.order.pop();
+    if (!last) return;
+    if (state.redactions.includes(last)) state.redactions = state.redactions.filter((x) => x !== last);
+    else removeMark(last);
+    refresh();
+  }
 
-  function addMark(type, rect, target) {
-    const m = {
-      n: state.marks.length + 1, type, comment: '', el: type === 'element' ? target : null,
-      pageRect: { x: rect.x + window.scrollX, y: rect.y + window.scrollY, w: rect.w, h: rect.h },
-      target: describeElement(target),
-    };
-    if (isMasked(target)) m.masked = true;
+  /** type: element | box | pen | arrow | text. rect/points in viewport coordinates. */
+  function addMark(type, { rect, points, target }) {
+    const m = { n: state.marks.length + 1, type, comment: '', el: type === 'element' ? target : null, target: describeElement(target) };
+    if (rect) m.rect = { ...toPage(rect), w: rect.w, h: rect.h };
+    if (points) m.points = points.map(toPage);
     state.marks.push(m);
+    state.order.push(m);
     refresh();
     edit(m);
   }
 
-  // ---------- pointer handling on the marking layer ----------
-  function onMove(e) {
-    if (state.editing || state.sending) return;
-    if (state.down) {
-      const dx = e.clientX - state.down.x, dy = e.clientY - state.down.y;
-      if (state.down.drag || Math.hypot(dx, dy) > DRAG_PX) {
-        state.down.drag = true;
-        show(hoverBox, false); show(hoverTag, false);
-        place(dragBox, { x: Math.min(e.clientX, state.down.x), y: Math.min(e.clientY, state.down.y), w: Math.abs(dx), h: Math.abs(dy) });
-        show(dragBox, true);
-      }
-      return;
-    }
-    const target = pageElementAt(e.clientX, e.clientY);
+  // ---------- hover highlight (select tool) ----------
+  function showHover(target) {
     state.hoverEl = target;
     const r = rectOf(target);
     place(hoverBox, r);
     show(hoverBox, true);
     const info = describeElement(target);
-    hoverTag.textContent = [info.component && `<${info.component}>`, info.tag + (info.id ? `#${info.id}` : '')].filter(Boolean).join(' · ');
+    const up = target.parentElement && target !== document.body;
+    hoverTag.textContent = [info.component && `<${info.component}>`, info.tag + (info.id ? `#${info.id}` : ''), `${Math.round(r.w)}×${Math.round(r.h)}`, up && '↑ parent'].filter(Boolean).join(' · ');
     Object.assign(hoverTag.style, { left: `${Math.max(4, r.x)}px`, top: `${r.y > 26 ? r.y - 24 : Math.min(window.innerHeight - 24, r.y + r.h + 4)}px` });
     show(hoverTag, true);
   }
+  function stepHover(dir) {
+    if (!state.hoverEl) return;
+    if (dir === 'up') {
+      const parent = state.hoverEl.parentElement;
+      if (!parent || state.hoverEl === document.body) return;
+      state.hoverStack.push(state.hoverEl);
+      showHover(parent);
+    } else {
+      const child = state.hoverStack.pop() || state.hoverEl.firstElementChild;
+      if (!child) return;
+      showHover(child);
+    }
+    state.hoverLock = state.hoverLock || { ...state.lastPointer };
+  }
+
+  // ---------- pointer handling on the marking layer ----------
+  function onMove(e) {
+    state.lastPointer = { x: e.clientX, y: e.clientY };
+    if (state.editing || state.sending) return;
+    const d = state.down;
+    if (d) {
+      const pt = { x: e.clientX, y: e.clientY };
+      if (state.tool === 'pen') {
+        const last = d.points[d.points.length - 1];
+        if (Math.hypot(pt.x - last.x, pt.y - last.y) >= 2) d.points.push(pt);
+        preview.setAttribute('d', svgPath({ type: 'pen', points: d.points }));
+      } else if (state.tool === 'arrow') {
+        preview.setAttribute('d', svgPath({ type: 'arrow', points: [d.points[0], pt] }));
+      } else if (state.tool === 'select' || state.tool === 'hide') {
+        const dx = pt.x - d.x, dy = pt.y - d.y;
+        if (d.drag || Math.hypot(dx, dy) > DRAG_PX) {
+          d.drag = true;
+          show(hoverBox, false); show(hoverTag, false);
+          place(dragBox, { x: Math.min(pt.x, d.x), y: Math.min(pt.y, d.y), w: Math.abs(dx), h: Math.abs(dy) });
+          show(dragBox, true);
+        }
+      }
+      return;
+    }
+    if (state.tool !== 'select') return;
+    if (state.hoverLock && Math.hypot(e.clientX - state.hoverLock.x, e.clientY - state.hoverLock.y) < 12) return;
+    state.hoverLock = null;
+    state.hoverStack = [];
+    showHover(pageElementAt(e.clientX, e.clientY));
+  }
   function onDown(e) {
     if (e.button !== 0 || state.sending) return;
-    if (state.editing) { state.editing.comment = pop.querySelector('textarea')?.value.trim() ?? state.editing.comment; closePop(); return; }
-    state.down = { x: e.clientX, y: e.clientY, drag: false };
-    layer.setPointerCapture?.(e.pointerId);
+    if (state.editing) { commitEdit(); return; }
+    state.down = { x: e.clientX, y: e.clientY, drag: false, points: [{ x: e.clientX, y: e.clientY }] };
+    try { layer.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
     e.preventDefault();
   }
   function onUp(e) {
     const d = state.down;
     state.down = null;
     show(dragBox, false);
+    preview.setAttribute('d', '');
     if (!d) return;
-    if (d.drag) {
-      const r = { x: Math.min(e.clientX, d.x), y: Math.min(e.clientY, d.y), w: Math.abs(e.clientX - d.x), h: Math.abs(e.clientY - d.y) };
+    const end = { x: e.clientX, y: e.clientY };
+    if (state.tool === 'pen') {
+      d.points.push(end);
+      if (pathLength(d.points) < 12) return;
+      const points = simplify(d.points, 2);
+      const b = bboxOf(points);
+      addMark('pen', { points, target: elementAround({ x: b.x, y: b.y, w: Math.max(1, b.w), h: Math.max(1, b.h) }) });
+    } else if (state.tool === 'arrow') {
+      if (Math.hypot(end.x - d.x, end.y - d.y) < 16) return;
+      addMark('arrow', { points: [{ x: d.x, y: d.y }, end], target: pageElementAt(end.x, end.y) });
+    } else if (state.tool === 'text') {
+      addMark('text', { points: [{ x: d.x, y: d.y }], target: pageElementAt(d.x, d.y) });
+    } else if (state.tool === 'hide') {
+      const r = { x: Math.min(end.x, d.x), y: Math.min(end.y, d.y), w: Math.abs(end.x - d.x), h: Math.abs(end.y - d.y) };
+      if (r.w < 6 || r.h < 6) return;
+      const hidden = { ...toPage(r), w: r.w, h: r.h };
+      state.redactions.push(hidden);
+      state.order.push(hidden);
+      refresh();
+    } else if (d.drag) {
+      const r = { x: Math.min(end.x, d.x), y: Math.min(end.y, d.y), w: Math.abs(end.x - d.x), h: Math.abs(end.y - d.y) };
       if (r.w < 8 || r.h < 8) return;
-      // Describe the smallest element that holds the whole box, not just whatever is under its centre.
-      let target = pageElementAt(r.x + r.w / 2, r.y + r.h / 2);
-      while (target.parentElement && target !== document.body) {
-        const b = rectOf(target);
-        if (b.x <= r.x + 2 && b.y <= r.y + 2 && b.x + b.w >= r.x + r.w - 2 && b.y + b.h >= r.y + r.h - 2) break;
-        target = target.parentElement;
-      }
-      addMark('box', r, target);
+      addMark('box', { rect: r, target: elementAround(r) });
     } else {
-      const target = pageElementAt(e.clientX, e.clientY);
+      const target = state.hoverLock && state.hoverEl ? state.hoverEl : pageElementAt(end.x, end.y);
       show(hoverBox, false); show(hoverTag, false);
-      addMark('element', rectOf(target), target);
+      state.hoverLock = null;
+      state.hoverStack = [];
+      addMark('element', { rect: rectOf(target), target });
     }
   }
   layer.addEventListener('pointermove', onMove);
   layer.addEventListener('pointerdown', onDown);
   layer.addEventListener('pointerup', onUp);
-  layer.addEventListener('pointercancel', () => { state.down = null; show(dragBox, false); });
+  layer.addEventListener('pointercancel', () => { state.down = null; show(dragBox, false); preview.setAttribute('d', ''); });
   layer.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); });
   layer.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -383,89 +707,105 @@ export function mountRedlinez(options = {}) {
     if (state.active) return;
     state.active = true;
     show(launch, false); show(layer, true); show(bar, true);
+    ink.style.display = '';
+    setTool(state.tool);
     refresh();
+    homeBar();
   }
   function close(force) {
     if (!state.active) return;
     if (!force && state.marks.length && !window.confirm(`Discard ${state.marks.length} mark${state.marks.length === 1 ? '' : 's'}?`)) return;
     state.active = false;
     state.marks = [];
+    state.redactions = [];
+    state.order = [];
     state.editing = null;
+    state.commitEdit = null;
+    state.down = null;
     noteInput.value = '';
-    for (const node of [layer, bar, pop, hoverBox, hoverTag, dragBox]) show(node, false);
+    for (const node of [layer, bar, pop, hoverBox, hoverTag, dragBox, hint]) show(node, false);
+    ink.style.display = 'none';
+    preview.setAttribute('d', '');
     show(launch, true);
     homeButton();
     refresh();
   }
 
   // ---------- send ----------
+  async function buildPayload(note) {
+    // Element marks may have moved since they were made: use where they are now.
+    for (const m of state.marks) {
+      if (m.el?.isConnected) { const r = rectOf(m.el); m.rect = { ...toPage(r), w: r.w, h: r.h }; }
+      if (m.type === 'text') m.text = m.comment;
+    }
+    let shot = null;
+    if (opt.screenshot) {
+      try {
+        const { capturePage } = await import('./capture.js');
+        shot = await capturePage({ marks: state.marks, redactions: state.redactions, host, maskInputs: opt.maskInputs });
+      } catch (e) {
+        console.warn('[redlinez] Could not capture a screenshot, sending without one:', e?.message || e);
+      }
+    }
+    // Without a screenshot, coordinates are sent relative to the viewport.
+    const outMark = (m) => shot?.marks[m.n] || viewMark(m);
+    return {
+      clientId: newClientId(),
+      capturedAt: new Date().toISOString(),
+      sdk: `redlinez-react-js@${SDK_VERSION}`,
+      mode: opt.mode,
+      invite: opt.invite || inviteToken() || undefined,
+      note,
+      page: {
+        url: location.href, title: document.title, route: location.pathname, referrer: document.referrer || undefined,
+        viewport: { w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio || 1 },
+        scroll: { x: window.scrollX, y: window.scrollY }, language: navigator.language,
+      },
+      reporter: { ...(user ? { id: user.id != null ? String(user.id) : undefined, name: user.name, email: user.email } : {}), signature: userSignature, anonId: anonId() },
+      build: opt.build || {},
+      diagnostics: readDiagnostics(),
+      marks: state.marks.map((m) => {
+        const o = outMark(m);
+        const b = markBounds(o);
+        return {
+          n: m.n, type: m.type, comment: m.type === 'text' ? '' : m.comment, text: m.type === 'text' ? m.comment : undefined,
+          rect: { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.w), h: Math.round(b.h) },
+          points: o.points?.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) })),
+          target: { ...m.target, pageRect: m.rect || markBounds(m) },
+        };
+      }),
+      images: shot ? { size: shot.size, screenshot: shot.screenshot, annotated: shot.annotated, crops: shot.crops } : undefined,
+    };
+  }
+
   async function send() {
     if (state.sending) return;
-    if (state.editing) { state.editing.comment = pop.querySelector('textarea')?.value.trim() ?? ''; closePop(); }
+    commitEdit();
     const note = noteInput.value.trim();
     if (!state.marks.length && !note) return;
     state.sending = true;
-    show(hoverBox, false); show(hoverTag, false);
+    show(hoverBox, false); show(hoverTag, false); show(hint, false);
     refresh();
     try {
-      // Element marks may have moved since they were made: use where they are now.
-      for (const m of state.marks) {
-        if (m.el?.isConnected) { const r = rectOf(m.el); m.pageRect = { x: r.x + window.scrollX, y: r.y + window.scrollY, w: r.w, h: r.h }; }
-      }
-      let shot = null;
-      if (opt.screenshot) {
-        try {
-          const { capturePage } = await import('./capture.js');
-          shot = await capturePage({ marks: state.marks, host, maskInputs: opt.maskInputs });
-        } catch (e) {
-          console.warn('[redlinez] Could not capture a screenshot, sending without one:', e?.message || e);
-        }
-      }
-      const payload = {
-        sdk: `redlinez-react-js@${SDK_VERSION}`,
-        mode: opt.mode,
-        invite: opt.invite || inviteToken() || undefined,
-        note,
-        page: {
-          url: location.href, title: document.title, route: location.pathname, referrer: document.referrer || undefined,
-          viewport: { w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio || 1 },
-          scroll: { x: window.scrollX, y: window.scrollY }, language: navigator.language,
-        },
-        reporter: { ...(user ? { id: user.id != null ? String(user.id) : undefined, name: user.name, email: user.email } : {}), signature: userSignature, anonId: anonId() },
-        build: opt.build || {},
-        diagnostics: readDiagnostics(),
-        marks: state.marks.map((m) => ({
-          n: m.n, type: m.type, comment: m.comment,
-          rect: shot?.rects[m.n] || { x: Math.round(m.pageRect.x - window.scrollX), y: Math.round(m.pageRect.y - window.scrollY), w: Math.round(m.pageRect.w), h: Math.round(m.pageRect.h) },
-          target: { ...m.target, pageRect: m.pageRect },
-        })),
-        images: shot ? { size: shot.size, screenshot: shot.screenshot, annotated: shot.annotated, crops: shot.crops } : undefined,
-      };
-      const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), 30000);
-      let res;
-      try {
-        res = await fetch(`${opt.serverUrl}/api/requests`, {
-          method: 'POST', signal: ctl.signal,
-          headers: { 'Content-Type': 'application/json', ...(opt.projectKey ? { 'X-Redlinez-Key': opt.projectKey } : {}) },
-          body: JSON.stringify(payload),
-        });
-      } catch {
-        throw new Error(`Could not reach the Redlinez server at ${opt.serverUrl}. Is it running?`);
-      } finally {
-        clearTimeout(timer);
-      }
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `The server refused the feedback (${res.status})`);
+      const payload = await buildPayload(note);
       const n = state.marks.length;
+      const box = outbox || (await outboxReady);
+      // Saved first, sent second: if anything below fails, the submission is still in this browser.
+      await box.add(payload);
       state.sending = false;
       close(true);
-      say(data.approved === false ? 'Thanks! Your feedback was sent for review.' : `Sent ${n ? `${n} mark${n === 1 ? '' : 's'}` : 'your note'}. Thank you!`);
-      opt.onSent?.(data);
+      const res = await flush({ force: true });
+      const mine = res.sent.find((s) => s.clientId === payload.clientId);
+      if (mine) {
+        say(mine.result?.approved === false ? 'Thanks! Your feedback was sent for review.' : `Sent ${n ? `${n} mark${n === 1 ? '' : 's'}` : 'your note'}. Thank you!`);
+      } else {
+        const left = await box.count();
+        say(`The Redlinez server is not reachable. Saved in this browser (${left} waiting); it will be sent automatically.`, 'warn');
+      }
     } catch (e) {
       state.sending = false;
       refresh();
-      say(e.message || 'Sending failed', true);
+      say(e?.message || 'Sending failed', 'err');
       opt.onError?.(e);
     }
   }
@@ -473,11 +813,20 @@ export function mountRedlinez(options = {}) {
   // ---------- global listeners ----------
   function onKey(e) {
     if (hotkeyHit(hotkey, e)) { e.preventDefault(); state.active ? close() : open(); return; }
-    if (state.active && e.key === 'Escape' && !state.editing) { e.preventDefault(); close(); }
+    if (!state.active || isTyping(e) || state.editing) return;
+    const k = e.key.toLowerCase();
+    if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+    if ((e.metaKey || e.ctrlKey) && k === 'z') { e.preventDefault(); undo(); return; }
+    if (e.altKey || e.metaKey || e.ctrlKey) return;
+    const tool = TOOLS.find((t) => t.key === k);
+    if (tool) { e.preventDefault(); e.stopPropagation(); setTool(tool.id); return; }
+    if (state.tool === 'select' && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); stepHover(e.key === 'ArrowUp' ? 'up' : 'down'); }
   }
   window.addEventListener('keydown', onKey, true);
   window.addEventListener('scroll', reposition, true);
   window.addEventListener('resize', reposition);
+  window.addEventListener('online', onOnline);
+  document.addEventListener('visibilitychange', onVisible);
   document.body.append(host);
   homeButton();
   // Fonts can change the button's size after the first layout.
@@ -486,11 +835,19 @@ export function mountRedlinez(options = {}) {
   const api = {
     open, close: () => close(true),
     setUser(next, signature) { user = next || null; userSignature = signature; },
+    /** Try to send everything waiting in this browser now. */
+    flush: () => flush({ force: true }),
+    /** Submissions saved in this browser that the server has not confirmed yet. */
+    pending: async () => (outbox || (await outboxReady)).list(),
     get active() { return state.active; },
     destroy() {
+      state.destroyed = true;
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('scroll', reposition, true);
       window.removeEventListener('resize', reposition);
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisible);
+      clearInterval(retryTimer);
       cancelAnimationFrame(state.raf);
       clearTimeout(state.toastTimer);
       host.remove();
@@ -504,10 +861,11 @@ export function mountRedlinez(options = {}) {
 /**
  * Decide whether feedback is on, then mount. Resolves to the overlay API, or null when it is off.
  *   off    → never shown
- *   dev    → shown; if the server cannot be reached the overlay still appears and sending reports the problem
+ *   dev    → shown
  *   team   → shown to people with an invite (?redlinez=<token>), or when `enabled` is passed as true
  *   public → shown to everyone
- * The server can override the mode or switch feedback off (project settings).
+ * The server can override the mode or switch feedback off (project settings). When the server cannot
+ * be reached the overlay is still shown: submissions wait in the browser and are sent later.
  */
 export async function initRedlinez(options = {}) {
   if (typeof window === 'undefined') return null;
@@ -517,10 +875,7 @@ export async function initRedlinez(options = {}) {
   const invite = options.invite || inviteToken();
   if (mode === 'team' && !invite && options.enabled !== true) return null;
   const remote = await fetchRemoteConfig({ serverUrl, projectKey: options.projectKey, invite });
-  if (remote === null && mode !== 'dev') {
-    console.info(`[redlinez] Server ${serverUrl} is not reachable; feedback stays hidden.`);
-    return null;
-  }
+  if (remote === null) console.info(`[redlinez] Server ${serverUrl} is not reachable right now; feedback will be kept in this browser until it is.`);
   if (remote && remote.enabled === false) return null;
   return mountRedlinez({ ...options, mode: remote?.mode && remote.mode !== 'off' ? remote.mode : mode, serverUrl, invite });
 }

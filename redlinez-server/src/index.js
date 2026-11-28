@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { loadConfig, assertSafe } from './config.js';
-import { Store, HttpError, MODES, MIME_BY_EXT } from './store.js';
+import { Store, HttpError, MODES, MIME_BY_EXT, CLIENT_ID } from './store.js';
 import { buildMcpServer, VERSION } from './mcp.js';
 
 export { loadConfig, Store, VERSION };
@@ -24,7 +24,7 @@ const COOKIE = 'redlinez_token';
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, X-Redlinez-Key',
+  'Access-Control-Allow-Headers': 'Content-Type, X-Redlinez-Key, Idempotency-Key',
   'Access-Control-Max-Age': '86400',
 };
 
@@ -130,6 +130,12 @@ export function createApp(overrides = {}, env = process.env) {
     const body = await readBody(req);
     const project = projectFor(req, url, body);
     checkOrigin(req, project);
+    // A retry of something already stored (the SDK resends until it gets an answer) returns the first result.
+    const clientId = String(req.headers['idempotency-key'] || body.clientId || '');
+    if (clientId && !CLIENT_ID.test(clientId)) throw new HttpError(400, 'Idempotency-Key must be 8 to 100 letters, digits, - or _');
+    const ack = (r, status, extra = {}) => send(res, status, { id: r.id, status: r.status, approved: r.approved, marks: r.marks.length, ...extra }, CORS);
+    const earlier = store.findByClientId(project.id, clientId);
+    if (earlier) return ack(earlier, 200, { duplicate: true });
     const ip = clientIp(req);
     rateLimit(`${project.id}|${ip}`);
     if (project.mode === 'off') throw new HttpError(403, 'Feedback is switched off for this project');
@@ -144,8 +150,16 @@ export function createApp(overrides = {}, env = process.env) {
       if (used >= limit + grace) throw new HttpError(402, `This project reached its monthly limit of ${limit} feedback requests`);
       if (used >= limit) notice = 'monthly_limit_reached';
     }
-    const r = store.createRequest(project, body, { ip: storedIp(ip, project), userAgent: req.headers['user-agent'], mode });
-    send(res, 201, { id: r.id, status: r.status, approved: r.approved, marks: r.marks.length, notice }, CORS);
+    let r;
+    try {
+      r = store.createRequest(project, body, { ip: storedIp(ip, project), userAgent: req.headers['user-agent'], mode, clientId: clientId || undefined });
+    } catch (e) {
+      // Two copies of the same submission arrived at once: the other one won.
+      const won = /UNIQUE/i.test(e.message) && store.findByClientId(project.id, clientId);
+      if (won) return ack(won, 200, { duplicate: true });
+      throw e;
+    }
+    ack(r, 201, { notice });
   }
 
   // ---------- dashboard / read API ----------

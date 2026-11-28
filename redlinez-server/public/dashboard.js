@@ -2,6 +2,7 @@
 // page with textContent (never innerHTML), because comments come from untrusted app users.
 
 const $ = (id) => document.getElementById(id);
+const TYPE_LABEL = { element: 'selected element', box: 'drawn box', pen: 'freehand drawing', arrow: 'arrow', text: 'text on the page' };
 const STATUS_LABEL = { open: 'Open', in_progress: 'In progress', partial: 'Partially done', review: 'Waiting for confirmation', done: 'Done', wontfix: "Won't fix" };
 
 function h(tag, attrs = {}, ...kids) {
@@ -74,7 +75,7 @@ function select(id) {
 async function loadDetail() {
   const box = $('detail');
   if (!state.selected) {
-    box.replaceChildren(h('p', { class: 'empty' }, state.requests.length ? 'Select a request on the left.' : 'Waiting for the first feedback. Open your app, press the Redlinez button (or Alt+Shift+F), mark something and send it.'));
+    box.replaceChildren(h('p', { class: 'empty' }, state.requests.length ? 'Select a request on the left.' : 'Waiting for the first feedback. Open your app, press the Redline button (or Alt+Shift+R), mark something and send it.'));
     return;
   }
   let r;
@@ -160,10 +161,13 @@ function renderMark(r, m) {
   return h('article', { class: 'mark' },
     h('span', { class: 'badge' }, m.n),
     h('div', { class: 'mark-body' },
-      h('div', { class: 'comment' }, m.comment || '(no comment)'),
-      h('div', { class: 'card-meta' }, chip(m.status), h('span', {}, m.type === 'box' ? 'drawn box' : 'selected element')),
+      m.type === 'text' && h('div', { class: 'label-text' }, m.label || ''),
+      (m.comment || m.type !== 'text') && h('div', { class: 'comment' }, m.comment || '(no comment)'),
+      h('div', { class: 'card-meta' }, chip(m.status), h('span', {}, TYPE_LABEL[m.type] || m.type)),
       h('dl', { class: 'facts' },
         t.component && [h('dt', {}, 'Component'), h('dd', { class: 'mono' }, t.componentStack?.length > 1 ? t.componentStack.join(' ‹ ') : t.component)],
+        t.context?.a11y && [h('dt', {}, 'Element'), h('dd', { class: 'mono' }, t.context.a11y)],
+        (t.context?.landmarks?.length || t.context?.heading) && [h('dt', {}, 'On page'), h('dd', {}, [t.context.landmarks?.length && `in ${t.context.landmarks.join(' › ')}`, t.context.heading && `under ${t.context.heading}`].filter(Boolean).join(', '))],
         t.selector && [h('dt', {}, 'Selector'), h('dd', { class: 'mono' }, t.selector)],
         t.text && [h('dt', {}, 'Text'), h('dd', {}, t.text)],
         t.source && [h('dt', {}, 'Source'), h('dd', { class: 'mono' }, t.source)]),

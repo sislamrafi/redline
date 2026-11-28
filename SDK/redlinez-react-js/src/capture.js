@@ -2,7 +2,8 @@
 // and a zoomed crop per mark. Everything is best effort: if the page cannot be rendered to an
 // image (cross-origin fonts or images, very large pages) the feedback is still sent without one.
 
-const ACCENT = '#f0452b';
+import { drawMark, markBounds, transformMark } from './shapes.js';
+
 const MAX_HEIGHT = 4000;          // CSS px of page captured at most
 const TEXT_INPUT = /^(text|search|email|tel|url|number|password|date|datetime-local|month|time|week|)$/i;
 
@@ -39,35 +40,11 @@ function maskClone(maskInputs) {
   };
 }
 
-function outline(ctx, r, n, scale) {
-  ctx.save();
-  ctx.lineWidth = Math.max(2, 2.5 * scale);
-  ctx.strokeStyle = ACCENT;
-  ctx.setLineDash([]);
-  ctx.strokeRect(r.x, r.y, r.w, r.h);
-  const rad = 11 * scale;
-  const cx = Math.min(Math.max(r.x, rad + 1), ctx.canvas.width - rad - 1);
-  const cy = Math.min(Math.max(r.y, rad + 1), ctx.canvas.height - rad - 1);
-  ctx.beginPath();
-  ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-  ctx.fillStyle = ACCENT;
-  ctx.fill();
-  ctx.lineWidth = 1.5 * scale;
-  ctx.strokeStyle = '#fff';
-  ctx.stroke();
-  ctx.fillStyle = '#fff';
-  ctx.font = `700 ${12 * scale}px system-ui, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(String(n), cx, cy + 0.5 * scale);
-  ctx.restore();
-}
-
 /**
- * marks: [{ n, pageRect: {x, y, w, h} }] in page (document) CSS pixels.
- * Returns { size, region, scale, screenshot, annotated, crops: { n: dataUrl }, rects: { n: rect in image px } }.
+ * marks: [{ n, type, rect?, points?, text? }] and redactions: [{ x, y, w, h }], in page (document) CSS pixels.
+ * Returns { size, region, scale, screenshot, annotated, crops: { n: dataUrl }, marks: { n: mark in image px } }.
  */
-export async function capturePage({ marks, host, maskInputs = true, timeout = 12000 }) {
+export async function capturePage({ marks, redactions = [], host, maskInputs = true, timeout = 12000 }) {
   const { domToCanvas } = await import('modern-screenshot');
   const doc = document.documentElement;
   const vw = doc.clientWidth || window.innerWidth;
@@ -75,8 +52,9 @@ export async function capturePage({ marks, host, maskInputs = true, timeout = 12
   let top = window.scrollY;
   let bottom = top + vh;
   for (const m of marks) {
-    top = Math.min(top, m.pageRect.y - 24);
-    bottom = Math.max(bottom, m.pageRect.y + m.pageRect.h + 24);
+    const b = markBounds(m);
+    top = Math.min(top, b.y - 24);
+    bottom = Math.max(bottom, b.y + b.h + 24);
   }
   top = Math.max(0, Math.floor(top));
   bottom = Math.min(Math.max(doc.scrollHeight, top + vh), Math.ceil(bottom));
@@ -98,7 +76,17 @@ export async function capturePage({ marks, host, maskInputs = true, timeout = 12
     timeout: 6000,
   }), timeout);
 
-  const toImage = (r) => ({ x: (r.x - region.x) * scale, y: (r.y - region.y) * scale, w: r.w * scale, h: r.h * scale });
+  if (!clean.width || !clean.height) throw new Error('The page has no visible area to capture');
+  const toImage = (m) => transformMark(m, { dx: -region.x, dy: -region.y, s: scale });
+  // Areas the person hid are blacked out before anything else is made from the capture.
+  if (redactions.length) {
+    const cctx = clean.getContext('2d');
+    cctx.fillStyle = '#111';
+    for (const r of redactions) {
+      const t = toImage({ rect: r }).rect;
+      cctx.fillRect(t.x, t.y, t.w, t.h);
+    }
+  }
   const inside = (r) => r.x < clean.width && r.y < clean.height && r.x + r.w > 0 && r.y + r.h > 0;
 
   const annotated = document.createElement('canvas');
@@ -108,12 +96,13 @@ export async function capturePage({ marks, host, maskInputs = true, timeout = 12
   actx.drawImage(clean, 0, 0);
 
   const crops = {};
-  const rects = {};
+  const out = {};
   for (const m of marks) {
-    const r = toImage(m.pageRect);
-    rects[m.n] = { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) };
+    const im = toImage(m);
+    out[m.n] = im;
+    const r = markBounds(im);
     if (!inside(r)) continue;
-    outline(actx, r, m.n, scale);
+    drawMark(actx, im, scale);
     // Zoomed crop: the mark with some surroundings so the agent can recognise the place.
     const pad = 70 * scale;
     const cx = Math.max(0, Math.floor(r.x - pad));
@@ -126,11 +115,11 @@ export async function capturePage({ marks, host, maskInputs = true, timeout = 12
     crop.height = ch;
     const cctx = crop.getContext('2d');
     cctx.drawImage(clean, cx, cy, cw, ch, 0, 0, cw, ch);
-    outline(cctx, { x: r.x - cx, y: r.y - cy, w: r.w, h: r.h }, m.n, scale);
+    drawMark(cctx, transformMark(im, { dx: -cx, dy: -cy }), scale);
     crops[m.n] = encode(crop, 0.85);
   }
   return {
     size: { w: clean.width, h: clean.height }, region, scale,
-    screenshot: encode(clean), annotated: encode(annotated), crops, rects,
+    screenshot: encode(clean), annotated: encode(annotated), crops, marks: out,
   };
 }

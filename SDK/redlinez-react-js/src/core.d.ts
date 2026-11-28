@@ -21,11 +21,11 @@ export interface RedlinezOptions {
   enabled?: boolean;
   /** Team invite token. Normally picked up from `?redlinez=<token>` in the URL. */
   invite?: string;
-  /** Keyboard shortcut that starts marking. Default `alt+shift+f`. Pass `''` to turn it off. */
+  /** Keyboard shortcut that starts marking. Default `alt+shift+r`. Pass `''` to turn it off. */
   hotkey?: string;
   /** Corner the button starts in. Default `right`. People can drag it anywhere; the spot is remembered per browser. */
   position?: 'right' | 'left';
-  /** Text on the button. Default `Feedback`. */
+  /** Text on the button. Default `Redline`. */
   label?: string;
   /** Replace typed text in inputs with dots in screenshots. Default `true`. Password fields are always masked. */
   maskInputs?: boolean;
@@ -37,9 +37,21 @@ export interface RedlinezOptions {
   onError?: (error: Error) => void;
 }
 
+export interface PendingSubmission {
+  clientId: string;
+  createdAt: number;
+  attempts: number;
+  lastError: string | null;
+  payload: Record<string, unknown>;
+}
+
 export interface RedlinezInstance {
   open(): void;
   close(): void;
+  /** Try to send everything saved in this browser now. */
+  flush(): Promise<{ sent: { clientId: string; result: unknown }[]; failed: number; left: number }>;
+  /** Submissions saved in this browser that the server has not confirmed yet. */
+  pending(): Promise<PendingSubmission[]>;
   setUser(user: RedlinezUser | null | undefined, signature?: string): void;
   destroy(): void;
   readonly active: boolean;

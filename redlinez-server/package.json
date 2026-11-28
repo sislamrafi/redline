@@ -1,6 +1,6 @@
 {
   "name": "redlinez-server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The Redlinez server: receives in-app UI feedback from the Redlinez SDK, stores it in SQLite, shows it in a live dashboard and serves it to AI agents over MCP.",
   "type": "module",
   "bin": {

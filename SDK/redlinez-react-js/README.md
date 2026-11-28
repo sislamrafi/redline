@@ -61,7 +61,7 @@ NEXT_PUBLIC_REDLINEZ_SERVER_URL=http://localhost:4480
 npx redlinez-server
 ```
 
-Start your app, press the **Feedback** button (or `Alt+Shift+F`), click something, write a comment and press **Send**.
+Start your app, press the **Redline** button (or `Alt+Shift+R`), click something, write a comment and press **Send**.
 Open `http://localhost:4480` to see it.
 
 ## Configuration
@@ -80,9 +80,9 @@ env file. To collect feedback on a deployed site, set the mode to `team` or `pub
 | `user` | | none | `{ id, name, email }` of the signed-in person |
 | `userSignature` | | none | Proves the user id is real, see below |
 | `enabled` | | | `false` hides it; `true` shows it in team mode without an invite |
-| `hotkey` | | `alt+shift+f` | Shortcut that starts marking; `''` turns it off |
+| `hotkey` | | `alt+shift+r` | Shortcut that starts marking; `''` turns it off |
 | `position` | | `right` | Corner the button starts in: `right` or `left` (people can drag it anywhere) |
-| `label` | | `Feedback` | Text on the button |
+| `label` | | `Redline` | Text on the button |
 | `maskInputs` | | `true` | Replace typed text with dots in screenshots |
 | `screenshot` | | `true` | Capture a screenshot with each submission |
 | `build` | `NEXT_PUBLIC_REDLINEZ_COMMIT` | | `{ commit, branch, version }` attached to each mark |
@@ -101,7 +101,7 @@ Create React App reads `REACT_APP_REDLINEZ_MODE`, `REACT_APP_REDLINEZ_SERVER_URL
 
 ## Modes
 
-| Mode | Who sees the Feedback button | Notes |
+| Mode | Who sees the Redline button | Notes |
 | --- | --- | --- |
 | `off` | Nobody | The overlay code is never loaded |
 | `dev` | Everyone running the app | Default in development. Sends to the local server |
@@ -146,13 +146,43 @@ const userSignature = createHmac('sha256', process.env.REDLINEZ_PROJECT_SECRET).
 - Text typed into form fields is never sent as the element's text.
 - Screenshots are rendered from the page's DOM in the browser. No screen-capture permission is asked for.
 
-## The Feedback button
+## The Redline button and tools
 
-A small floating **Feedback** button sits in the bottom corner of every page.
+A small floating **Redline** button sits in the bottom corner of every page.
+**Drag** it anywhere if it covers something; each browser remembers the spot. **Click** it (or press `Alt+Shift+R`) to start marking.
 
-- **Click** it to start marking: click elements or drag boxes, comment on each, then **Send**. `Esc` or **Cancel** leaves.
-- **Drag** it anywhere if it covers something. Each browser remembers the spot (in `localStorage`), and it stays on screen when the window is resized.
-- **Keyboard:** `Alt+Shift+F` does the same as a click. Change it with `hotkey`, or turn it off with `hotkey=""`.
+| Tool | Key | What it does |
+| --- | --- | --- |
+| Select | `V` | Click an element, or drag a box over an area. While hovering, `↑` picks the parent element and `↓` goes back |
+| Draw | `P` | Freehand line, for circling or crossing out |
+| Arrow | `A` | Drag from where to where; the head points at the target |
+| Text | `T` | Click and type a label that appears on the page and in the screenshot |
+| Hide | `H` | Drag over anything private; it is blacked out in the screenshot before it leaves the browser |
+
+Every mark gets a number and a comment. `Ctrl/⌘+Z` undoes the last mark, `Esc` leaves.
+The toolbar can be dragged by its grip (⋮⋮) on the left, or moved with the arrow keys while the grip has focus.
+
+## When the server is offline
+
+Every submission is saved in the browser (IndexedDB) **before** it is sent, and removed only after the server confirms it.
+If the server is down or unreachable, the person sees "Saved in this browser", and the button shows how many are waiting.
+They are sent automatically when the server is back: on the next page load, when the browser comes back online, and every 20 seconds while any are waiting.
+
+Each submission carries an id (sent as the `Idempotency-Key` header), so a retry after a lost answer is never stored twice.
+`redlinez.pending()` lists what is waiting and `redlinez.flush()` sends it now. A browser with no IndexedDB keeps them in memory for that page only.
+
+## What a mark tells the agent
+
+For the selected element (or the element under a drawing, an arrow head or a text label):
+
+- **Where in the code:** React component and its parents, source file:line when available, accessible role and name (`button "Book a demo"`), a short HTML snippet, CSS classes and a unique selector.
+- **Where on the page:** the region it is in (`section#pricing`, `nav "Main menu"`), the nearest heading above it, its position among its siblings, its size, and the link it points to.
+- **What it looks like** (on request): DOM path, the text around it and key computed styles.
+- **Pictures:** the annotated screenshot with every mark numbered, and a zoomed crop per mark.
+
+**Exact source file:line with Next.js (Turbopack) and React 19.** React 19 no longer exposes source locations at runtime.
+Add [code-inspector-plugin](https://www.npmjs.com/package/code-inspector-plugin): it stamps `data-insp-path="file:line:col"` on elements in development, and Redlinez reads it automatically.
+You can also set `data-redlinez-source="src/components/Hero.tsx:12"` on any element by hand.
 
 ## Open it from your own button
 
@@ -172,9 +202,9 @@ initRedlinez({ mode: 'dev', serverUrl: 'http://localhost:4480' });
 
 ## Good to know
 
-- **Source files.** React 18 dev builds give the exact file and line of a marked element. React 19 no longer exposes that directly; the SDK reads it from the dev stack trace when the bundler keeps real file paths (Vite, webpack) and leaves it out otherwise (Turbopack). The component name and selector are always sent.
+- **Source files.** React 18 dev builds give the exact file and line. With React 19 the SDK reads it from the dev stack trace when the bundler keeps real file paths (Vite, webpack); with Turbopack use code-inspector-plugin (see above). The component name and selector are always sent.
 - **Screenshots.** Elements with `position: fixed` can be missing or misplaced when the page is scrolled, and cross-origin images without CORS headers come out blank. If the capture fails, the mark is still sent without an image.
-- **Hotkey.** The default is `Alt+Shift+F`, so it does not clash with the Redlinez desktop app (`Alt+Shift+M`).
+- **Hotkey.** The default is `Alt+Shift+R`, so it does not clash with the Redlinez desktop app (`Alt+Shift+M`).
 - **Content Security Policy.** Your `connect-src` must allow the server URL.
 
 ## License

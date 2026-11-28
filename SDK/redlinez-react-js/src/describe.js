@@ -82,6 +82,141 @@ export function reactInfo(el) {
 
 export const isMasked = (el) => Boolean(el.closest?.('[data-redlinez-mask]'));
 
+const LANDMARKS = 'header,nav,main,aside,footer,section,article,form,dialog,[role=banner],[role=navigation],[role=main],[role=complementary],[role=contentinfo],[role=dialog],[role=region],[role=form]';
+const HEADING = /^h[1-6]$/;
+const STYLE_KEYS = ['display', 'position', 'width', 'height', 'margin', 'padding', 'fontSize', 'fontWeight', 'lineHeight', 'color', 'backgroundColor', 'borderRadius', 'textAlign', 'gap'];
+
+// Visible text of an element, without anything inside a data-redlinez-mask element.
+function textOf(el, n) {
+  let t;
+  if (el.querySelector?.('[data-redlinez-mask]')) {
+    const copy = el.cloneNode(true);
+    copy.querySelectorAll('[data-redlinez-mask]').forEach((x) => x.remove());
+    t = copy.textContent;
+  } else {
+    t = el.innerText ?? el.textContent;
+  }
+  return clip((t ?? '').replace(/\s+/g, ' ').trim(), n);
+}
+
+// "section#pricing", "nav “Main menu”", "form[name=signup]": how a person would name a page region.
+function nameRegion(el) {
+  const label = el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') && document.getElementById(el.getAttribute('aria-labelledby'))?.textContent);
+  let name = el.localName;
+  if (el.getAttribute('role')) name += `[role=${el.getAttribute('role')}]`;
+  if (el.id && !GENERATED_ID.test(el.id)) name += `#${el.id}`;
+  else if (el.getAttribute('name')) name += `[name=${el.getAttribute('name')}]`;
+  if (label) name += ` “${clip(label.trim(), 60)}”`;
+  return name;
+}
+
+function landmarksOf(el) {
+  const out = [];
+  for (let node = el.parentElement?.closest(LANDMARKS); node && out.length < 3; node = node.parentElement?.closest(LANDMARKS)) out.push(nameRegion(node));
+  return out;
+}
+
+// The closest heading above the element in reading order: what a person would call "the section it is in".
+function headingAbove(el) {
+  if (HEADING.test(el.localName)) return undefined;
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+  walker.currentNode = el;
+  for (let steps = 0; steps < 3000; steps++) {
+    const node = walker.previousNode();
+    if (!node) break;
+    if ((HEADING.test(node.localName) || node.getAttribute('role') === 'heading') && !node.closest('[data-redlinez]')) {
+      const t = textOf(node, 120);
+      if (t) return `${node.localName === 'div' ? 'heading' : node.localName}: ${t}`;
+    }
+  }
+  return undefined;
+}
+
+// "main > section#pricing > div.plans > div.plan:nth-child(2) > button": readable, not necessarily unique.
+function breadcrumb(el) {
+  const parts = [];
+  for (let node = el; node && node.nodeType === 1 && node !== document.body && parts.length < 7; node = node.parentElement) {
+    let part = node.localName;
+    if (node.id && !GENERATED_ID.test(node.id)) part += `#${node.id}`;
+    else {
+      const cls = typeof node.className === 'string' ? node.className.split(/\s+/).find((c) => c && !/^(css|sc|jsx|emotion)-|__\w{5,}$/.test(c)) : null;
+      if (cls) part += `.${clip(cls, 40)}`;
+    }
+    const parent = node.parentElement;
+    if (parent && parent.children.length > 1) part += `:nth-child(${Array.prototype.indexOf.call(parent.children, node) + 1})`;
+    parts.unshift(part);
+  }
+  return parts.join(' > ');
+}
+
+function stylesOf(el) {
+  try {
+    const cs = getComputedStyle(el);
+    const out = {};
+    for (const k of STYLE_KEYS) {
+      const v = cs[k];
+      if (v && v !== 'normal' && v !== 'none' && v !== 'auto' && v !== '0px' && v !== 'rgba(0, 0, 0, 0)' && v !== 'static') out[k] = clip(v, 60);
+    }
+    return out;
+  } catch {
+    return undefined;
+  }
+}
+
+const IMPLICIT_ROLE = {
+  a: 'link', button: 'button', nav: 'navigation', main: 'main', header: 'banner', footer: 'contentinfo', aside: 'complementary',
+  form: 'form', img: 'img', ul: 'list', ol: 'list', li: 'listitem', table: 'table', tr: 'row', td: 'cell', th: 'columnheader',
+  select: 'combobox', textarea: 'textbox', dialog: 'dialog', h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', h5: 'heading', h6: 'heading',
+  section: 'region', article: 'article', label: 'label', p: 'paragraph',
+};
+const INPUT_ROLE = { checkbox: 'checkbox', radio: 'radio', range: 'slider', search: 'searchbox', button: 'button', submit: 'button', reset: 'button' };
+
+// Role and accessible name in the form Playwright aria snapshots use (`button "Save"`), which agents read well.
+export function accessibleName(el) {
+  const tag = el.localName;
+  const role = el.getAttribute('role') || (tag === 'input' ? INPUT_ROLE[el.type] || 'textbox' : IMPLICIT_ROLE[tag]) || '';
+  let name = el.getAttribute('aria-label') || '';
+  const by = el.getAttribute('aria-labelledby');
+  if (!name && by) name = by.split(/\s+/).map((id) => document.getElementById(id)?.textContent || '').join(' ');
+  if (!name && tag === 'img') name = el.getAttribute('alt') || '';
+  if (!name && el.id && (tag === 'input' || tag === 'select' || tag === 'textarea')) name = document.querySelector(`label[for="${esc(el.id)}"]`)?.textContent || '';
+  if (!name && (tag === 'input' || tag === 'textarea')) name = el.getAttribute('placeholder') || '';
+  if (!name && !FORM_TAGS.has(tag) && !isMasked(el)) name = textOf(el, 80);
+  if (!name) name = el.getAttribute('title') || '';
+  name = clip(name.replace(/\s+/g, ' ').trim(), 80);
+  return role || name ? `${role || tag}${name ? ` "${name.replace(/"/g, "'")}"` : ''}` : undefined;
+}
+
+// Source location stamped into the DOM at build time by code-inspector-plugin (data-insp-path,
+// works with webpack and Turbopack) or set by hand (data-redlinez-source). The nearest one wins.
+export function stampedSource(el) {
+  const node = el.closest?.('[data-insp-path],[data-redlinez-source]');
+  if (!node) return undefined;
+  return clip(node.getAttribute('data-redlinez-source') || node.getAttribute('data-insp-path'), 300);
+}
+
+/** Where the element is and what it looks like: for an agent that has to find it in the code. */
+export function elementContext(el) {
+  const r = el.getBoundingClientRect();
+  const parent = el.parentElement;
+  const sameTag = parent ? Array.prototype.filter.call(parent.children, (c) => c.localName === el.localName) : [];
+  const link = el.closest('a[href]');
+  return {
+    landmarks: landmarksOf(el),
+    heading: headingAbove(el),
+    path: breadcrumb(el),
+    role: el.getAttribute('role') || undefined,
+    a11y: accessibleName(el),
+    href: link ? clip(link.getAttribute('href'), 300) : undefined,
+    position: sameTag.length > 1 ? `${sameTag.indexOf(el) + 1} of ${sameTag.length} <${el.localName}> in its parent` : undefined,
+    parentText: parent && !isMasked(parent) ? textOf(parent, 160) || undefined : undefined,
+    size: { w: Math.round(r.width), h: Math.round(r.height) },
+    pagePoint: { x: Math.round(r.left + (window.scrollX || 0)), y: Math.round(r.top + (window.scrollY || 0)) },
+    inViewport: r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth,
+    styles: stylesOf(el),
+  };
+}
+
 export function describeElement(el) {
   const tag = el.localName;
   const attrs = {};
@@ -92,7 +227,7 @@ export function describeElement(el) {
   const masked = isMasked(el);
   // Never send what a person typed into a field, or anything the app marked as private.
   let text = '';
-  if (!masked && !FORM_TAGS.has(tag)) text = clip((el.innerText ?? el.textContent ?? '').replace(/\s+/g, ' ').trim(), 300);
+  if (!masked && !FORM_TAGS.has(tag)) text = textOf(el, 300);
   let html = '';
   if (!masked) {
     const shell = el.cloneNode(false);
@@ -100,8 +235,12 @@ export function describeElement(el) {
     html = clip(shell.outerHTML.replace(/<\/[^>]+>$/, ''), 400);
   }
   const classes = typeof el.className === 'string' ? el.className.split(/\s+/).filter(Boolean).slice(0, 10) : [];
+  let context;
+  try { context = elementContext(el); } catch { context = undefined; }
+  const react = reactInfo(el);
+  const stamped = stampedSource(el);
   return {
     selector: selectorFor(el), tag, id: el.id || undefined, classes, attrs,
-    text: text || undefined, html: html || undefined, ...reactInfo(el),
+    text: text || undefined, html: html || undefined, ...react, source: stamped || react.source, context,
   };
 }

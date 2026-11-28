@@ -60,6 +60,7 @@ h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .04em; color: v
 .mark { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 10px; display: grid; grid-template-columns: auto 1fr auto; gap: 4px 12px; }
 .badge { width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; display: grid; place-items: center; font-size: 13px; }
 .mark-body { min-width: 0; }
+.label-text { display: inline-block; border: 1.5px solid var(--accent); color: var(--accent-ink); font-weight: 600; padding: 3px 7px; border-radius: 3px; margin-bottom: 6px; white-space: pre-wrap; }
 .comment { font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .facts { margin: 8px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 12.5px; }
 .facts dt { color: var(--muted); }

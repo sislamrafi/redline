@@ -112,6 +112,6 @@ if (manual.length) { log('\nDo this by hand:'); manual.forEach((m) => log(`  •
 log('\nNext steps:');
 if (!deps['redlinez-react-js']) log('  1. npm install redlinez-react-js');
 log(`  ${deps['redlinez-react-js'] ? 1 : 2}. Start the Redlinez server:   npx redlinez-server`);
-log(`  ${deps['redlinez-react-js'] ? 2 : 3}. Start your app, press the Feedback button (or Alt+Shift+F), mark something and send it.`);
+log(`  ${deps['redlinez-react-js'] ? 2 : 3}. Start your app, press the Redline button (or Alt+Shift+R), mark something and send it.`);
 log(`  ${deps['redlinez-react-js'] ? 3 : 4}. Open ${serverUrl} to see it, and connect your agent:`);
 log(`       claude mcp add --transport http redlinez-server ${serverUrl}/mcp`);

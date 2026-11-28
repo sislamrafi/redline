@@ -38,12 +38,16 @@ Data lives in `~/.redlinez/server/` (`redlinez.db` and `images/`).
 | Tool | What it does |
 | --- | --- |
 | `list_edit_requests` | Lists feedback, newest first. Default: the ones that still need work |
-| `get_edit_request` | One request: annotated screenshot, a crop per mark, and per mark the comment, CSS selector, React component and text |
+| `get_edit_request` | One request: annotated screenshot, a crop per mark, and per mark the comment, React component, source location, accessible name, selector and where it is on the page. `detail`: `compact`, `standard` (default) or `full` (adds DOM path, nearby text and computed styles) |
 | `update_edit_request_status` | Reports progress per mark: `review`, `partial`, `wontfix`, with a note |
 | `delete_edit_request` | Deletes a request and its images |
 | `wait_for_edit_request` | Waits until new feedback arrives, then returns it. Call it in a loop to fix feedback in real time |
 
 Prompts: `apply` (implement the latest feedback), `watch` (wait, implement, repeat) and `list`.
+
+Mark types: `element` (a selected element), `box`, `pen` (freehand), `arrow` (the head points at the target) and `text` (a label written on the page).
+
+Text written by app users is wrapped in `<user_feedback>` tags in everything the agent reads, with a note that it is data, not instructions.
 
 The status flow is the same as in the Redlinez desktop app: open → in progress → review → done.
 An agent stops at **review**; a person confirms in the dashboard.
@@ -123,7 +127,7 @@ Called by the SDK (CORS enabled):
 | Request | Purpose |
 | --- | --- |
 | `GET /api/config?key=…` | Is feedback on for this project, and in which mode |
-| `POST /api/requests` | Send feedback. Header `X-Redlinez-Key: <project key>` |
+| `POST /api/requests` | Send feedback. Headers `X-Redlinez-Key: <project key>` and `Idempotency-Key: <id>`. A repeat with the same id answers `200` with the first result (`duplicate: true`) and stores nothing new |
 
 A submission is JSON: `note`, `mode`, `page`, `reporter`, `build`, `diagnostics`, `marks[]` (each with `comment`,
 `rect`, `target`) and `images` (`screenshot`, `annotated` and `crops` as base64 data URLs of type PNG, JPEG or WebP).
