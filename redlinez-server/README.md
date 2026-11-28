@@ -37,6 +37,7 @@ Data lives in `~/.redlinez/server/` (`redlinez.db` and `images/`).
 
 | Tool | What it does |
 | --- | --- |
+| `list_websites` | The websites this key can see, with domains and counts. The agent uses it to pick the website of the repository it is in |
 | `list_edit_requests` | Lists feedback, newest first. Default: the ones that still need work |
 | `get_edit_request` | One request: annotated screenshot, a crop per mark, and per mark the comment, React component, source location, accessible name, selector and where it is on the page. `detail`: `compact`, `standard` (default) or `full` (adds DOM path, nearby text and computed styles) |
 | `update_edit_request_status` | Reports progress per mark: `review`, `partial`, `wontfix`, with a note |
@@ -44,6 +45,16 @@ Data lives in `~/.redlinez/server/` (`redlinez.db` and `images/`).
 | `wait_for_edit_request` | Waits until new feedback arrives, then returns it. Call it in a loop to fix feedback in real time |
 
 Prompts: `apply` (implement the latest feedback), `watch` (wait, implement, repeat) and `list`.
+
+**One website per repository.** An account key covers all of the account's websites. To keep an agent on the website of
+the repository it works in, either:
+
+- pin the connection: `claude mcp add --transport http redlinez-server "https://feedback.example.com/mcp?website=ledgerly.com" --header "Authorization: Bearer rlz_uk_…"`
+  (each website's page on the dashboard shows this command), or
+- let the agent choose: it calls `list_websites`, matches the website to the repository (name, domain in its config, package name)
+  and passes `website` (a name, domain or id) to `list_edit_requests`, `get_edit_request` and `wait_for_edit_request`.
+
+Every request the agent reads names its website. A website outside the key's reach cannot be selected either way.
 
 Mark types: `element` (a selected element), `box`, `pen` (freehand), `arrow` (the head points at the target) and `text` (a label written on the page).
 
@@ -106,6 +117,19 @@ approves it in the dashboard. The text comes from unknown visitors, so read it b
 **Limits.** When a project passes its monthly limit, the server keeps accepting feedback for a short grace
 amount (10%, at least 5 requests) and tells the SDK the limit was reached. After that it answers `402`.
 
+## Dashboard
+
+| Page | What is on it |
+| --- | --- |
+| **Feedback** | Every request with tabs *To do*, *Confirm* (an agent says it is fixed), *Approve* (public-mode feedback no agent may see yet), *Done* and *All*, with counts (keys 1–5). Each request shows the screenshot, crops and per-mark context, with Confirm fixed / Reopen / Won't fix |
+| **Websites** | A table of websites with domains, owner, mode, usage this month against the limit, to do and to confirm. Each website has its own page: usage, settings (name, domains, mode, team invite, and for admins the monthly limit and owner), the `.env` lines, the agent command pinned to that website, the project key and secret with "make a new one", and delete |
+| **Account** | Profile, password change, your API key (make a new one), sign-ins and "sign out everywhere else" |
+| **Users** | Admins only: create accounts (with a generated password), change roles, reset passwords, make new API keys, disable and delete |
+
+**Roles.** A *member* sees and manages only their own websites. An *admin* sees every website and manages accounts.
+The admin token (`REDLINEZ_ADMIN_TOKEN`) is always an admin. Create the first admin account with
+`npx redlinez-server user add you@example.com --admin`.
+
 ## Accounts, websites and API keys
 
 A hosted server can serve many people. Each **account** owns its **websites**, and its **API key** lets an agent see
@@ -135,6 +159,8 @@ the feedback of those websites only.
 | Account API key | `rlz_uk_…` | Read and update the feedback of all the account's websites (MCP, API). Shown once; make a new one on the dashboard |
 | Project secret | `rlz_sk_…` | Read and update one website's feedback |
 | Admin token | `REDLINEZ_ADMIN_TOKEN` | Everything, on every account |
+
+An admin *account* has the same reach as the admin token. Disabling an account ends its sign-ins and stops its API key.
 
 Passwords are stored as scrypt hashes, API keys and sessions as SHA-256 hashes.
 

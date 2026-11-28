@@ -20,7 +20,7 @@ const flag = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? ar
 const HELP = `redlinez-server ${VERSION}
 
   redlinez-server                     start the server (default http://localhost:4480)
-  redlinez-server user add <email>    create an account  [--name "Ada"] [--password …] (prints the password if generated, and the API key)
+  redlinez-server user add <email>    create an account  [--name "Ada"] [--password …] [--admin] (prints the password if generated, and the API key)
   redlinez-server user list           list accounts
   redlinez-server user key <email>    make a new API key for an account (the old one stops working)
   redlinez-server project add <name>  create a website  [--owner email] [--domain example.com,…] [--mode dev|team|public|off] [--limit N] [--invite token]
@@ -49,14 +49,14 @@ if (args.includes('--help') || args.includes('-h')) {
       const email = args[2] && !args[2].startsWith('--') ? args[2] : '';
       const generated = !flag('password');
       const password = flag('password') || randomBytes(12).toString('base64url');
-      const { user, apiKey } = store.createUser({ email, name: flag('name') || '', password });
-      console.log(`Account created: ${user.email} (${user.id})`);
+      const { user, apiKey } = store.createUser({ email, name: flag('name') || '', password, role: args.includes('--admin') ? 'admin' : 'member' });
+      console.log(`Account created: ${user.email} (${user.id}), role: ${user.role}`);
       if (generated) console.log(`  password: ${password}   (give it to them; they sign in on the dashboard)`);
       console.log(`  API key for their MCP agent (shown once): ${apiKey}`);
     } else if (args[1] === 'list') {
       const users = store.listUsers();
       if (!users.length) console.log('No accounts yet. Create one: redlinez-server user add ada@example.com');
-      for (const u of users) console.log(`${u.email}  ${u.name ? `(${u.name}) ` : ''}${u.id}  websites: ${store.listProjects({ ownerId: u.id }).map((p) => p.name).join(', ') || 'none'}`);
+      for (const u of users) console.log(`${u.email}  ${u.name ? `(${u.name}) ` : ''}${u.role}${u.disabled ? ' DISABLED' : ''}  ${u.id}  websites: ${store.listProjects({ ownerId: u.id }).map((p) => p.name).join(', ') || 'none'}`);
     } else if (args[1] === 'key') {
       const u = store.getUserByEmail(args[2] || '');
       if (!u) throw new Error(`No account ${args[2] || ''}`);

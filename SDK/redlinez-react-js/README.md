@@ -164,7 +164,8 @@ The toolbar can be dragged by its grip (⋮⋮) on the left, or moved with the a
 
 ## History: what happened to my feedback
 
-The clock button on the toolbar (or `Y`) opens **Your feedback**: everything this browser sent, newest first.
+The clock button on the toolbar (or `Y`) opens **Your feedback**: everything this browser sent, newest first, in tabs like the desktop app's History:
+**To do** (the agent has not finished; also what is still waiting to send), **Confirm** (the agent says it is fixed: check it), **Done** and **All**, each with a count. It opens on *Confirm* when something is waiting for you.
 
 - The status of each submission and each mark: open, agent working, fixed (please check), done, won't fix.
 - What the agent did, in its own words, and a short timeline: sent, picked up by an agent, fixed, confirmed.

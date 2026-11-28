@@ -83,7 +83,7 @@ await run('local open mode: ingest, API, images, MCP', {}, async (app, base) => 
 
   const client = await mcpClient(base);
   const tools = (await client.listTools()).tools.map((t) => t.name).sort();
-  assert.deepEqual(tools, ['delete_edit_request', 'get_edit_request', 'list_edit_requests', 'update_edit_request_status', 'wait_for_edit_request']);
+  assert.deepEqual(tools, ['delete_edit_request', 'get_edit_request', 'list_edit_requests', 'list_websites', 'update_edit_request_status', 'wait_for_edit_request']);
   assert.match(textOf(await client.callTool({ name: 'wait_for_edit_request', arguments: { timeout_seconds: 1 } })), new RegExp(id));
   const got = await client.callTool({ name: 'get_edit_request', arguments: {} });
   assert.match(textOf(got), /BuyButton/);
@@ -347,6 +347,111 @@ await run('reporter history: own submissions only, confirm and reopen', { REDLIN
   const cors = await fetch(`${base}/api/my-requests`, { method: 'OPTIONS', headers: { origin: 'http://localhost:3000', 'access-control-request-method': 'PATCH' } });
   assert.equal(cors.status, 204);
   assert.match(cors.headers.get('access-control-allow-headers'), /X-Redlinez-Reporter/);
+});
+
+await run('agents pick a website: list_websites, website filter, pinned URL', { REDLINEZ_ADMIN_TOKEN: 'admin-secret', REDLINEZ_RATE_PER_MINUTE: '0' }, async (app, base) => {
+  const { user, apiKey } = app.store.createUser({ email: 'ada@example.com', password: 'correct horse' });
+  const shop = app.store.createProject({ name: 'Ada Shop', ownerId: user.id, domains: ['adashop.com'] });
+  const blog = app.store.createProject({ name: 'Ada Blog', ownerId: user.id, domains: ['blog.ada.dev'] });
+  const other = app.store.createProject({ name: 'Other', domains: ['other.com'] });
+  await post(`${base}/api/requests`, payload({ title: 'shop feedback', marks: [{ n: 1, comment: 'shop thing', rect: { x: 1, y: 1, w: 1, h: 1 } }] }), { 'x-redlinez-key': shop.key, origin: 'https://adashop.com' });
+  await post(`${base}/api/requests`, payload({ title: 'blog feedback', marks: [{ n: 1, comment: 'blog thing', rect: { x: 1, y: 1, w: 1, h: 1 } }] }), { 'x-redlinez-key': blog.key, origin: 'https://blog.ada.dev' });
+  await post(`${base}/api/requests`, payload({ title: 'other feedback' }), { 'x-redlinez-key': other.key, origin: 'https://other.com' });
+
+  const agent = await mcpClient(base, apiKey);
+  const sites = textOf(await agent.callTool({ name: 'list_websites', arguments: {} }));
+  assert.match(sites, /Ada Shop .*adashop\.com · 1 to do/);
+  assert.match(sites, /Ada Blog .*blog\.ada\.dev/);
+  assert.doesNotMatch(sites, /Other/);
+  const all = textOf(await agent.callTool({ name: 'list_edit_requests', arguments: {} }));
+  assert.match(all, /shop feedback · website: Ada Shop/);
+  assert.match(all, /blog feedback · website: Ada Blog/);
+  // filter by name, by domain, by origin
+  for (const w of ['ada shop', 'adashop.com', 'https://www.adashop.com']) {
+    const only = textOf(await agent.callTool({ name: 'list_edit_requests', arguments: { website: w } }));
+    assert.match(only, /shop feedback/, w);
+    assert.doesNotMatch(only, /blog feedback/, w);
+  }
+  const latestBlog = textOf(await agent.callTool({ name: 'get_edit_request', arguments: { website: 'blog.ada.dev', mark_in_progress: false } }));
+  assert.match(latestBlog, /^Website: Ada Blog \(blog\.ada\.dev\)/);
+  assert.match(latestBlog, /blog thing/);
+  const notMine = await agent.callTool({ name: 'list_edit_requests', arguments: { website: 'other.com' } });
+  assert.equal(notMine.isError, true, 'cannot filter onto a website the key does not cover');
+  assert.match(textOf(notMine), /Ada Shop, Ada Blog/);
+  await agent.close();
+
+  // pinned connection: ?website= on the MCP URL
+  const client = new Client({ name: 'pinned', version: '1' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp?website=Ada%20Blog`), { requestInit: { headers: { Authorization: `Bearer ${apiKey}` } } }));
+  const pinnedList = textOf(await client.callTool({ name: 'list_edit_requests', arguments: { status: 'all' } }));
+  assert.match(pinnedList, /blog feedback/);
+  assert.doesNotMatch(pinnedList, /shop feedback/);
+  assert.match(textOf(await client.callTool({ name: 'list_websites', arguments: {} })), /pinned .*\n- Ada Blog/);
+  const shopId = app.store.listRequests({ projectId: shop.id })[0].id;
+  assert.equal((await client.callTool({ name: 'get_edit_request', arguments: { id: shopId } })).isError, true, 'pinned to the blog: the shop is out of reach');
+  await client.close();
+  const bad = new Client({ name: 'bad', version: '1' });
+  await bad.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp?website=other.com`), { requestInit: { headers: { Authorization: `Bearer ${apiKey}` } } }));
+  assert.match(textOf(await bad.callTool({ name: 'list_edit_requests', arguments: {} })), /No website matches "other\.com"/);
+  await bad.close();
+});
+
+await run('admin pages: roles, accounts, passwords, keys and websites', { REDLINEZ_ADMIN_TOKEN: 'admin-secret', REDLINEZ_RATE_PER_MINUTE: '0' }, async (app, base) => {
+  const call = (u, { method = 'GET', body, token, cookie } = {}) => fetch(`${base}${u}`, {
+    method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...(cookie ? { cookie } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  }).then(json);
+  const boss = app.store.createUser({ email: 'boss@example.com', password: 'boss password', role: 'admin' });
+  const login = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'boss@example.com', password: 'boss password' }) });
+  const bossCookie = login.headers.get('set-cookie').split(';')[0];
+  assert.equal((await call('/api/me', { cookie: bossCookie })).body.role, 'admin');
+
+  // an admin account creates a member (generated password) and sees every account
+  const made = await call('/api/users', { method: 'POST', body: { email: 'mia@example.com', name: 'Mia' }, cookie: bossCookie });
+  assert.equal(made.status, 201);
+  assert.ok(made.body.password && made.body.apiKey);
+  const mia = made.body.user;
+  assert.equal(mia.role, 'member');
+  const miaLogin = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'mia@example.com', password: made.body.password }) });
+  const miaCookie = miaLogin.headers.get('set-cookie').split(';')[0];
+  assert.equal((await call('/api/users', { cookie: miaCookie })).status, 403, 'members cannot manage accounts');
+
+  // website owned by Mia, created by the admin; stats and key rotation
+  const site = (await call('/api/projects', { method: 'POST', body: { name: 'Mia site', domains: ['mia.site'], ownerEmail: 'mia@example.com', monthlyLimit: 50 }, cookie: bossCookie })).body.project;
+  assert.equal(site.owner.email, 'mia@example.com');
+  assert.equal(site.monthlyLimit, 50);
+  await post(`${base}/api/requests`, payload(), { 'x-redlinez-key': site.key, origin: 'https://mia.site' });
+  const detail = (await call(`/api/projects/${site.id}`, { cookie: miaCookie })).body.project;
+  assert.equal(detail.stats.total, 1);
+  assert.equal(detail.stats.todo, 1);
+  const rotated = (await call(`/api/projects/${site.id}/rotate`, { method: 'POST', body: { which: 'key' }, cookie: miaCookie })).body.project;
+  assert.notEqual(rotated.key, site.key);
+  assert.equal((await post(`${base}/api/requests`, payload(), { 'x-redlinez-key': site.key, origin: 'https://mia.site' })).status, 401, 'the old key stops working');
+  const lim = await call(`/api/projects/${site.id}`, { method: 'PATCH', body: { monthlyLimit: 999 }, cookie: miaCookie });
+  assert.equal(lim.body.project.monthlyLimit, 50, 'a member cannot change their limit');
+
+  // role change, disable, reset password, delete
+  const promoted = await call(`/api/users/${mia.id}`, { method: 'PATCH', body: { role: 'admin' }, cookie: bossCookie });
+  assert.equal(promoted.body.user.role, 'admin');
+  assert.equal((await call('/api/users', { cookie: miaCookie })).status, 200, 'now an admin');
+  assert.equal((await call(`/api/users/${boss.user.id}`, { method: 'PATCH', body: { role: 'member' }, cookie: bossCookie })).status, 400, 'cannot demote yourself');
+  await call(`/api/users/${mia.id}`, { method: 'PATCH', body: { disabled: true }, cookie: bossCookie });
+  assert.equal((await call('/api/me', { cookie: miaCookie })).status, 401, 'disabling ends their sessions');
+  assert.equal((await call('/api/requests', { token: made.body.apiKey })).status, 401, 'and their API key');
+  await call(`/api/users/${mia.id}`, { method: 'PATCH', body: { disabled: false }, cookie: bossCookie });
+  const reset = await call(`/api/users/${mia.id}/reset-password`, { method: 'POST', cookie: bossCookie });
+  assert.equal((await post(`${base}/api/login`, { email: 'mia@example.com', password: reset.body.password })).status, 200);
+  assert.equal((await post(`${base}/api/login`, { email: 'mia@example.com', password: made.body.password })).status, 401, 'old password is gone');
+  assert.equal((await call(`/api/users/${mia.id}`, { method: 'DELETE', cookie: bossCookie })).status, 200);
+  assert.equal(app.store.getProject(site.id).ownerId, null, 'their website stays, without an owner');
+
+  // own account: name and password change
+  assert.equal((await call('/api/me', { method: 'PATCH', body: { name: 'The Boss' }, cookie: bossCookie })).body.user.name, 'The Boss');
+  assert.equal((await call('/api/me/password', { method: 'POST', body: { current: 'nope', next: 'new boss password' }, cookie: bossCookie })).status, 400);
+  assert.equal((await call('/api/me/password', { method: 'POST', body: { current: 'boss password', next: 'new boss password' }, cookie: bossCookie })).status, 200);
+  assert.equal((await call('/api/me', { cookie: bossCookie })).status, 200, 'the session that changed it stays signed in');
+  // pages are served
+  for (const pth of ['/websites', `/websites/${site.id}`, '/account', '/users']) assert.equal((await fetch(`${base}${pth}`)).status, 200, pth);
 });
 
 console.log('all good');

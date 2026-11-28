@@ -79,13 +79,17 @@ export function createApp(overrides = {}, env = process.env) {
     const tok = bearer || cookies(req)[COOKIE] || (url.pathname === '/mcp' ? url.searchParams.get('token') : null);
     if (!tok) return null;
     if (safeEqual(tok, config.adminToken)) return { role: 'admin' };
-    const user = store.getSessionUser(tok) || store.getUserByApiKey(tok);
-    if (user) return { role: 'user', user, projectIds: store.listProjects({ ownerId: user.id }).map((p) => p.id) };
+    const session = store.getSessionUser(tok);
+    const user = session || store.getUserByApiKey(tok);
+    // An admin account sees and manages everything, like the admin token, but still has its own profile.
+    if (user?.role === 'admin') return { role: 'admin', user, session: session ? tok : undefined };
+    if (user) return { role: 'user', user, session: session ? tok : undefined, projectIds: store.listProjects({ ownerId: user.id }).map((p) => p.id) };
     const project = store.getProjectBySecret(tok);
     return project ? { role: 'project', project, projectIds: [project.id] } : null;
   }
   const canSee = (auth, r) => Boolean(r) && (auth.role === 'admin' || auth.projectIds.includes(r.projectId));
   const canManage = (auth, p) => Boolean(p) && (auth.role === 'admin' || (auth.role === 'user' && p.ownerId === auth.user.id));
+  const newPassword = () => crypto.randomBytes(12).toString('base64url');
 
   function clientIp(req) {
     const fwd = config.trustProxy ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '';
@@ -239,9 +243,56 @@ export function createApp(overrides = {}, env = process.env) {
         project: auth.project ? publicProject(auth.project) : null, user: auth.user || null,
       });
     }
-    if (p === '/api/me/api-key' && m === 'POST') {
-      if (auth.role !== 'user') throw new HttpError(403, 'Only an account has an API key');
-      return send(res, 200, { apiKey: store.rotateApiKey(auth.user.id), note: 'Shown once. The previous key stops working now.' });
+    if (p.startsWith('/api/me/') || (p === '/api/me' && m === 'PATCH')) {
+      if (!auth.user) throw new HttpError(403, 'Sign in with an account for this');
+      const me = auth.user;
+      if (p === '/api/me' && m === 'PATCH') return send(res, 200, { user: store.updateUser(me.id, { name: (await readBody(req)).name }) });
+      if (p === '/api/me/api-key' && m === 'POST') return send(res, 200, { apiKey: store.rotateApiKey(me.id), note: 'Shown once. The previous key stops working now.' });
+      if (p === '/api/me/password' && m === 'POST') {
+        const body = await readBody(req);
+        if (!store.checkPassword(me.email, body.current)) throw new HttpError(400, 'The current password is wrong');
+        store.setPassword(me.id, body.next);
+        store.deleteSessionsOf(me.id, { except: auth.session }); // other devices must sign in again
+        return send(res, 200, { ok: true });
+      }
+      if (p === '/api/me/sessions' && m === 'GET') return send(res, 200, { sessions: store.countSessions(me.id) });
+      if (p === '/api/me/sessions' && m === 'DELETE') { store.deleteSessionsOf(me.id, { except: auth.session }); return send(res, 200, { ok: true }); }
+    }
+
+    // ---------- accounts (admins only) ----------
+    if (p.startsWith('/api/users')) {
+      if (auth.role !== 'admin') throw new HttpError(403, 'Only an admin can manage accounts');
+      const withInfo = (u) => ({ ...u, websites: store.listProjects({ ownerId: u.id }).map((x) => ({ id: x.id, name: x.name })), sessions: store.countSessions(u.id) });
+      if (p === '/api/users' && m === 'GET') return send(res, 200, { users: store.listUsers().map(withInfo) });
+      if (p === '/api/users' && m === 'POST') {
+        const body = await readBody(req);
+        const password = body.password || newPassword();
+        const { user, apiKey } = store.createUser({ email: body.email, name: body.name, password, role: body.role || 'member' });
+        return send(res, 201, { user: withInfo(user), apiKey, password: body.password ? undefined : password });
+      }
+      const um = /^\/api\/users\/([\w-]+)(?:\/(reset-password|api-key))?$/.exec(p);
+      const target = um && store.getUser(um[1]);
+      if (!target) throw new HttpError(404, 'No such account');
+      const self = auth.user?.id === target.id;
+      if (!um[2] && m === 'PATCH') {
+        const body = await readBody(req);
+        const patch = Object.fromEntries(['name', 'role', 'disabled'].filter((k) => k in body).map((k) => [k, body[k]]));
+        if (self && ((patch.role && patch.role !== 'admin') || patch.disabled)) throw new HttpError(400, 'You cannot remove your own admin role or disable yourself');
+        return send(res, 200, { user: withInfo(store.updateUser(target.id, patch)) });
+      }
+      if (um[2] === 'reset-password' && m === 'POST') {
+        const password = newPassword();
+        store.setPassword(target.id, password);
+        store.deleteSessionsOf(target.id);
+        return send(res, 200, { password, note: 'Shown once. Their other sign-ins were ended.' });
+      }
+      if (um[2] === 'api-key' && m === 'POST') return send(res, 200, { apiKey: store.rotateApiKey(target.id), note: 'Shown once. The previous key stops working now.' });
+      if (!um[2] && m === 'DELETE') {
+        if (self) throw new HttpError(400, 'You cannot delete your own account here');
+        store.deleteUser(target.id);
+        return send(res, 200, { deleted: target.id });
+      }
+      throw new HttpError(405, 'Method not allowed');
     }
     if (p === '/api/requests' && m === 'GET') {
       const approved = url.searchParams.get('approved');
@@ -273,7 +324,11 @@ export function createApp(overrides = {}, env = process.env) {
 
     if (p.startsWith('/api/projects')) {
       if (auth.role === 'project') throw new HttpError(403, 'A project secret cannot manage websites; sign in to your account');
-      const full = (pr) => ({ ...publicProject(pr), secret: pr.secret, inviteToken: pr.inviteToken });
+      const full = (pr) => ({
+        ...publicProject(pr), secret: pr.secret, inviteToken: pr.inviteToken, stats: store.projectStats(pr.id),
+        owner: pr.ownerId ? (({ id, email, name }) => ({ id, email, name }))(store.getUser(pr.ownerId) || {}) : null,
+        effectiveLimit: pr.monthlyLimit ?? config.monthlyLimit,
+      });
       const pick = (b) => Object.fromEntries(['name', 'mode', 'domains', 'inviteToken', 'monthlyLimit'].filter((k) => k in (b || {})).map((k) => [k, b[k]]));
       if (p === '/api/projects' && m === 'GET') {
         return send(res, 200, { projects: store.listProjects(auth.role === 'user' ? { ownerId: auth.user.id } : {}).map(full) });
@@ -283,14 +338,28 @@ export function createApp(overrides = {}, env = process.env) {
         // Limits are the server owner's business: an account cannot raise its own.
         const fields = pick(body);
         if (auth.role === 'user') delete fields.monthlyLimit;
-        return send(res, 201, { project: full(store.createProject({ ...fields, ownerId: auth.role === 'user' ? auth.user.id : body.ownerId || null })) });
+        let ownerId = auth.role === 'user' ? auth.user.id : auth.user?.id || null;
+        if (auth.role === 'admin' && body.ownerEmail) {
+          const owner = store.getUserByEmail(body.ownerEmail);
+          if (!owner) throw new HttpError(400, `No account ${body.ownerEmail}`);
+          ownerId = owner.id;
+        }
+        return send(res, 201, { project: full(store.createProject({ ...fields, ownerId })) });
       }
-      const pid = /^\/api\/projects\/([\w-]+)$/.exec(p);
+      const pid = /^\/api\/projects\/([\w-]+)(\/rotate)?$/.exec(p);
       const pr = pid && store.getProject(pid[1]);
       if (pid && !canManage(auth, pr)) throw new HttpError(404, 'No such website');
-      if (pid && m === 'PATCH') {
-        const fields = pick(await readBody(req));
+      if (pid && !pid[2] && m === 'GET') return send(res, 200, { project: full(pr) });
+      if (pid && pid[2] && m === 'POST') return send(res, 200, { project: full(store.rotateProjectCredential(pr.id, (await readBody(req)).which)) });
+      if (pid && !pid[2] && m === 'PATCH') {
+        const body = await readBody(req);
+        const fields = pick(body);
         if (auth.role === 'user') delete fields.monthlyLimit;
+        if (auth.role === 'admin' && 'ownerEmail' in body) {
+          const owner = body.ownerEmail ? store.getUserByEmail(body.ownerEmail) : null;
+          if (body.ownerEmail && !owner) throw new HttpError(400, `No account ${body.ownerEmail}`);
+          store.setProjectOwner(pr.id, owner?.id);
+        }
         return send(res, 200, { project: full(store.updateProject(pr.id, fields)) });
       }
       if (pid && m === 'DELETE') { store.deleteProject(pr.id); return send(res, 200, { deleted: pr.id }); }
@@ -319,12 +388,12 @@ export function createApp(overrides = {}, env = process.env) {
     fs.createReadStream(abs).pipe(res);
   }
 
-  async function mcp(req, res, auth) {
+  async function mcp(req, res, auth, url) {
     if (req.method !== 'POST') {
       return send(res, 405, { jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed: this MCP endpoint is stateless, use POST' }, id: null }, { Allow: 'POST' });
     }
     const body = await readBody(req);
-    const server = buildMcpServer({ store, auth, baseUrl: config.baseUrl });
+    const server = buildMcpServer({ store, auth, baseUrl: config.baseUrl, website: url.searchParams.get('website') || undefined });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on('close', () => { transport.close().catch(() => {}); server.close().catch(() => {}); });
     await server.connect(transport);
@@ -349,8 +418,9 @@ export function createApp(overrides = {}, env = process.env) {
     if (p === '/api/requests' && req.method === 'POST') return ingest(req, res, url);
     if (p.startsWith('/api/my-requests')) return myRequests(req, res, url);
 
-    if (STATIC[p] && req.method === 'GET') {
-      const [name, type] = STATIC[p];
+    const page = /^\/(websites(\/[\w-]+)?|account|users)\/?$/.test(p) ? '/' : p;
+    if (STATIC[page] && req.method === 'GET') {
+      const [name, type] = STATIC[page];
       res.writeHead(200, {
         'Content-Type': type, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',
         'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'",
@@ -389,7 +459,7 @@ export function createApp(overrides = {}, env = process.env) {
 
     const auth = authOf(req, url);
     if (!auth) throw new HttpError(401, 'A token is required', { headers: { 'WWW-Authenticate': 'Bearer realm="redlinez"' } });
-    if (p === '/mcp') return mcp(req, res, auth);
+    if (p === '/mcp') return mcp(req, res, auth, url);
     if (p.startsWith('/files/') && req.method === 'GET') return file(req, res, url, auth);
     if (p.startsWith('/api/')) return api(req, res, url, auth);
     throw new HttpError(404, 'Not found');

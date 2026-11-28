@@ -21,6 +21,7 @@ export const STATUS_LABEL = {
 };
 export const ACTIVE = ['open', 'in_progress', 'partial'];
 export const MODES = ['dev', 'team', 'public'];
+export const ROLES = ['member', 'admin'];
 export const MARK_TYPES = ['element', 'box', 'pen', 'arrow', 'text'];
 
 const SCHEMA = `
@@ -116,7 +117,7 @@ const DUMMY_HASH = hashPassword(crypto.randomBytes(12).toString('hex'));
 
 /**
  * Website domains → the origins allowed to send with a project's key.
- * "example.com" allows https://example.com and https://www.example.com.
+ * "example.com" allows https://example.com and https://www.example.com; "blog.example.com" allows just itself.
  * A full origin ("http://localhost:3000") is taken as is. An empty list means any origin.
  */
 export function originsForDomains(domains) {
@@ -132,7 +133,8 @@ export function originsForDomains(domains) {
     if (!/^[a-z0-9.-]+(:\d+)?$/.test(host) || !host.includes('.') && !host.startsWith('localhost')) throw new HttpError(400, `Not a valid domain: ${d}`);
     if (host.startsWith('localhost')) { out.add(`http://${host}`); continue; }
     out.add(`https://${host}`);
-    if (!host.startsWith('www.')) out.add(`https://www.${host}`);
+    // example.com also allows www.example.com; a subdomain (blog.example.com) is taken as it is.
+    if (!host.startsWith('www.') && host.replace(/:\d+$/, '').split('.').length === 2) out.add(`https://www.${host}`);
   }
   return [...out];
 }
@@ -223,6 +225,10 @@ export class Store {
     if (!this.db.prepare('PRAGMA table_info(requests)').all().some((c) => c.name === 'reporter_token')) this.db.exec('ALTER TABLE requests ADD COLUMN reporter_token TEXT');
     this.db.exec('CREATE INDEX IF NOT EXISTS requests_reporter ON requests(project_id, reporter_token)');
     this.db.exec('CREATE INDEX IF NOT EXISTS projects_owner ON projects(owner_id)');
+    // 0.4: roles (admin | member) and disabled accounts.
+    const userCols = this.db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+    if (!userCols.includes('role')) this.db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'member'");
+    if (!userCols.includes('disabled')) this.db.exec('ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0');
     this.events = new EventEmitter();
     this.events.setMaxListeners(0);
   }
@@ -290,22 +296,26 @@ export class Store {
 
   // ---------- users, API keys and dashboard sessions ----------
   #user(row) {
-    return row ? { id: row.id, email: row.email, name: row.name, apiKeyHint: row.api_key_hint || null, createdAt: row.created_at } : null;
+    return row ? {
+      id: row.id, email: row.email, name: row.name, role: row.role === 'admin' ? 'admin' : 'member', disabled: Boolean(row.disabled),
+      apiKeyHint: row.api_key_hint || null, createdAt: row.created_at,
+    } : null;
   }
   listUsers() { return this.db.prepare('SELECT * FROM users ORDER BY created_at').all().map((r) => this.#user(r)); }
   getUser(id) { return this.#user(this.db.prepare('SELECT * FROM users WHERE id = ?').get(id)); }
   getUserByEmail(email) { return this.#user(this.db.prepare('SELECT * FROM users WHERE email = ?').get(normEmail(email))); }
 
   /** Returns { user, apiKey }. The API key is only ever returned here and by rotateApiKey. */
-  createUser({ email, name = '', password }) {
+  createUser({ email, name = '', password, role = 'member' }) {
     email = normEmail(email);
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, 'A valid email address is needed');
     if (typeof password !== 'string' || password.length < 8) throw new HttpError(400, 'The password must be at least 8 characters');
     if (this.getUserByEmail(email)) throw new HttpError(409, 'An account with this email already exists');
     const id = token('usr', 8);
     const apiKey = token('rlz_uk', 24);
-    this.db.prepare('INSERT INTO users (id, email, name, password_hash, api_key_hash, api_key_hint, created_at) VALUES (?,?,?,?,?,?,?)')
-      .run(id, email, str(name, 80).trim(), hashPassword(password), sha256(apiKey), apiKey.slice(-4), now());
+    if (!ROLES.includes(role)) throw new HttpError(400, `Role must be ${ROLES.join(' or ')}`);
+    this.db.prepare('INSERT INTO users (id, email, name, password_hash, api_key_hash, api_key_hint, created_at, role) VALUES (?,?,?,?,?,?,?,?)')
+      .run(id, email, str(name, 80).trim(), hashPassword(password), sha256(apiKey), apiKey.slice(-4), now(), role);
     return { user: this.getUser(id), apiKey };
   }
 
@@ -313,7 +323,7 @@ export class Store {
     const row = this.db.prepare('SELECT * FROM users WHERE email = ?').get(normEmail(email));
     // Hash even when there is no such user, so timing does not tell which emails exist.
     const ok = verifyPassword(String(password || ''), row?.password_hash || DUMMY_HASH);
-    return row && ok ? this.#user(row) : null;
+    return row && ok && !row.disabled ? this.#user(row) : null;
   }
 
   rotateApiKey(userId) {
@@ -323,7 +333,7 @@ export class Store {
   }
   getUserByApiKey(apiKey) {
     if (!apiKey || !String(apiKey).startsWith('rlz_uk_')) return null;
-    return this.#user(this.db.prepare('SELECT * FROM users WHERE api_key_hash = ?').get(sha256(String(apiKey))));
+    return this.#user(this.db.prepare('SELECT * FROM users WHERE api_key_hash = ? AND disabled = 0').get(sha256(String(apiKey))));
   }
 
   createSession(userId, days = 30) {
@@ -335,10 +345,62 @@ export class Store {
   }
   getSessionUser(t) {
     if (!t || !String(t).startsWith('rlz_ss_')) return null;
-    const row = this.db.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?').get(sha256(String(t)), now());
+    const row = this.db.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled = 0').get(sha256(String(t)), now());
     return this.#user(row);
   }
   deleteSession(t) { if (t) this.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(String(t))); }
+  deleteSessionsOf(userId, { except } = {}) {
+    if (except) this.db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').run(userId, sha256(String(except)));
+    else this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+  }
+  countSessions(userId) { return this.db.prepare('SELECT COUNT(*) AS c FROM sessions WHERE user_id = ? AND expires_at > ?').get(userId, now()).c; }
+
+  updateUser(id, patch = {}) {
+    const u = this.getUser(id);
+    if (!u) throw new HttpError(404, 'No such account');
+    if ('name' in patch) this.db.prepare('UPDATE users SET name = ? WHERE id = ?').run(str(patch.name, 80).trim(), id);
+    if ('role' in patch) {
+      if (!ROLES.includes(patch.role)) throw new HttpError(400, `Role must be ${ROLES.join(' or ')}`);
+      this.db.prepare('UPDATE users SET role = ? WHERE id = ?').run(patch.role, id);
+    }
+    if ('disabled' in patch) {
+      this.db.prepare('UPDATE users SET disabled = ? WHERE id = ?').run(patch.disabled ? 1 : 0, id);
+      if (patch.disabled) this.deleteSessionsOf(id);
+    }
+    return this.getUser(id);
+  }
+  setPassword(id, password) {
+    if (typeof password !== 'string' || password.length < 8) throw new HttpError(400, 'The password must be at least 8 characters');
+    this.db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(password), id);
+  }
+  /** Deletes the account. Its websites (and their feedback) stay, without an owner, for an admin to reassign or delete. */
+  deleteUser(id) {
+    this.db.prepare('UPDATE projects SET owner_id = NULL WHERE owner_id = ?').run(id);
+    this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+    this.db.prepare('DELETE FROM users WHERE id = ?').run(id);
+  }
+  countAdmins() { return this.db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'admin' AND disabled = 0").get().c; }
+
+  // ---------- website keys and usage ----------
+  rotateProjectCredential(id, which) {
+    if (!['key', 'secret'].includes(which)) throw new HttpError(400, 'Choose "key" or "secret"');
+    const value = which === 'key' ? token('rlz_pk') : token('rlz_sk', 24);
+    this.db.prepare(`UPDATE projects SET ${which} = ? WHERE id = ?`).run(value, id);
+    return this.getProject(id);
+  }
+  setProjectOwner(id, ownerId) { this.db.prepare('UPDATE projects SET owner_id = ? WHERE id = ?').run(ownerId || null, id); return this.getProject(id); }
+  projectStats(id) {
+    const d = new Date();
+    const month = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString();
+    const row = this.db.prepare(`SELECT COUNT(*) AS total,
+        SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS thisMonth,
+        SUM(CASE WHEN status IN ('open','in_progress','partial') AND approved = 1 THEN 1 ELSE 0 END) AS todo,
+        SUM(CASE WHEN status = 'review' THEN 1 ELSE 0 END) AS review,
+        SUM(CASE WHEN approved = 0 THEN 1 ELSE 0 END) AS unapproved,
+        MAX(created_at) AS lastAt
+      FROM requests WHERE project_id = ?`).get(month, id);
+    return { total: row.total || 0, thisMonth: row.thisMonth || 0, todo: row.todo || 0, review: row.review || 0, unapproved: row.unapproved || 0, lastAt: row.lastAt || null };
+  }
 
   // The project used when the SDK sends no key (local development).
   defaultProject() {

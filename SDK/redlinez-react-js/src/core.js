@@ -102,6 +102,14 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .panel .state { font-size: 12px; color: #6b6e66; padding: 8px 16px; border-bottom: 1px solid #ecebe4; background: #fafaf7; }
 .panel .state.off { color: #7a5410; background: #fdf6e7; }
 .panel .list { overflow-y: auto; padding: 8px; flex: 1; }
+.htabs { display: flex; gap: 4px; padding: 8px 10px; border-bottom: 1px solid #ecebe4; }
+.htab { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; background: transparent; color: #55584f; border-radius: 8px; padding: 6px 4px; font-size: 13px; font-weight: 600; }
+.htab:hover { background: #f1f0ea; }
+.htab[aria-selected="true"] { background: #1f211d; color: #fff; }
+.htab i { font-style: normal; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: #ecebe4; color: #55584f; font-size: 11px; display: inline-grid; place-items: center; }
+.htab[aria-selected="true"] i { background: rgb(255 255 255 / .2); color: #fff; }
+.htab i.hot { background: #a06a12; color: #fff; }
+.bulk { display: flex; justify-content: flex-end; padding: 0 2px 8px; }
 .panel .empty { color: #6b6e66; padding: 24px 12px; text-align: center; }
 .panel h4 { margin: 10px 8px 6px; font-size: 11.5px; letter-spacing: .05em; text-transform: uppercase; color: #8a8d84; }
 .item { border: 1px solid #ecebe4; border-radius: 10px; margin-bottom: 8px; }
@@ -457,7 +465,16 @@ export function mountRedlinez(options = {}) {
   // ---------- history: what this person sent and what happened to it ----------
   const STATUS_TEXT = { open: 'Open', in_progress: 'Agent working', partial: 'Partly done', review: 'Fixed, please check', done: 'Done', wontfix: "Won't fix" };
   const CACHE_KEY = `redlinez_history:${opt.serverUrl}|${opt.projectKey || ''}`;
-  const hist = { open: false, loading: false, data: null, savedAt: null, online: null, expanded: new Set(), images: new Map(), timer: 0 };
+  const hist = { open: false, loading: false, data: null, savedAt: null, online: null, expanded: new Set(), images: new Map(), timer: 0, tab: null };
+  // Tabs as in the desktop app's History: what still needs the agent, what needs you, what is finished.
+  const ACTIVE_MARKS = ['open', 'in_progress', 'partial'];
+  const HTABS = [
+    { id: 'todo', label: 'To do', test: (r) => r.approved === false || r.marks.some((m) => ACTIVE_MARKS.includes(m.status)) || !r.marks.length && ['open', 'in_progress'].includes(r.status) },
+    { id: 'confirm', label: 'Confirm', test: (r) => r.marks.some((m) => m.status === 'review') },
+    { id: 'done', label: 'Done', test: (r) => r.approved !== false && (r.marks.length ? r.marks.every((m) => m.status === 'done' || m.status === 'wontfix') : ['done', 'wontfix'].includes(r.status)) },
+    { id: 'all', label: 'All', test: () => true },
+  ];
+  const HTAB_KEY = 'redlinez_history_tab';
   function historyHeaders() {
     const h = { 'X-Redlinez-Reporter': reporterToken() };
     if (opt.projectKey) h['X-Redlinez-Key'] = opt.projectKey;
@@ -490,6 +507,17 @@ export function mountRedlinez(options = {}) {
       }
     }
     hist.loading = false;
+    if (!hist.tab) {
+      // Open where attention is needed: what to confirm, else what is still being worked on.
+      const rs = hist.data || [];
+      const saved = storage.get(HTAB_KEY);
+      hist.tab = rs.some(HTABS[1].test) ? 'confirm' : saved && HTABS.some((t) => t.id === saved) ? saved : 'todo';
+    }
+    renderHistory();
+  }
+  function setHistoryTab(id) {
+    hist.tab = id;
+    storage.set(HTAB_KEY, id);
     renderHistory();
   }
   function toggleHistory(force) {
@@ -553,6 +581,11 @@ export function mountRedlinez(options = {}) {
     const card = el('div', { class: 'item' }, head);
     if (!open) return card;
     const body = el('div', { class: 'body' });
+    const toConfirm = r.marks.filter((m) => m.status === 'review');
+    if (hist.online && toConfirm.length > 1) {
+      body.append(el('div', { class: 'bulk' }, el('button', { class: 'sbtn ok', type: 'button', text: `Confirm all ${toConfirm.length} fixed`,
+        onclick: () => changeMarks(r, toConfirm.map((m) => ({ n: m.n, status: 'done' }))) })));
+    }
     if (r.note) body.append(el('div', { class: 'm', text: `Note: ${r.note}` }));
     for (const m of r.marks) {
       const row = el('div', { class: 'hmark' }, el('span', { class: 'n', text: String(m.n) }), el('span', { text: markLabel(m) }), ' ', chip(m.status));
@@ -596,8 +629,15 @@ export function mountRedlinez(options = {}) {
     const stateLine = hist.loading && !hist.data ? el('div', { class: 'state', text: 'Loading…' })
       : hist.online === false ? el('div', { class: 'state off', text: hist.savedAt ? `The Redlinez server is not reachable. Showing what was saved ${ago(hist.savedAt)}.` : 'The Redlinez server is not reachable, and nothing was saved in this browser yet.' })
       : el('div', { class: 'state', text: 'Updates every few seconds while this is open.' });
-    const list = el('div', { class: 'list' });
-    if (pendingItems.length) {
+    const rs = hist.data || [];
+    const tab = HTABS.find((t) => t.id === hist.tab) || HTABS[0];
+    const tabs = el('div', { class: 'htabs', role: 'tablist', 'aria-label': 'Filter your feedback' }, ...HTABS.map((t) => {
+      const n = rs.filter(t.test).length + (t.id === 'todo' || t.id === 'all' ? pendingItems.length : 0);
+      return el('button', { class: 'htab', type: 'button', role: 'tab', 'aria-selected': String(t.id === tab.id), onclick: () => setHistoryTab(t.id) },
+        t.label, el('i', { class: t.id === 'confirm' && n ? 'hot' : '', text: String(n) }));
+    }));
+    const list = el('div', { class: 'list', role: 'tabpanel' });
+    if (pendingItems.length && (tab.id === 'todo' || tab.id === 'all')) {
       list.append(el('h4', { text: 'Waiting to send' }));
       for (const it of pendingItems) {
         const p = it.payload;
@@ -607,18 +647,24 @@ export function mountRedlinez(options = {}) {
             it.lastError ? el('span', { text: it.lastError }) : null))));
       }
     }
-    const rs = hist.data || [];
-    if (rs.length) {
-      list.append(el('h4', { text: 'Sent' }));
-      rs.forEach((r) => list.append(requestCard(r)));
-    } else if (!pendingItems.length && !hist.loading) {
-      list.append(el('p', { class: 'empty', text: 'Nothing yet. Mark something on the page and press Send: you can follow it here.' }));
+    const shown = rs.filter(tab.test);
+    if (shown.length) {
+      if (pendingItems.length && (tab.id === 'todo' || tab.id === 'all')) list.append(el('h4', { text: 'Sent' }));
+      shown.forEach((r) => list.append(requestCard(r)));
+    } else if (!(pendingItems.length && (tab.id === 'todo' || tab.id === 'all')) && !hist.loading) {
+      const EMPTY = {
+        todo: rs.length ? 'Nothing waiting for the agent.' : 'Nothing yet. Mark something on the page and press Send: you can follow it here.',
+        confirm: 'Nothing to check. When the agent says something is fixed, it shows up here for you to confirm.',
+        done: 'Nothing finished yet.',
+        all: 'Nothing yet. Mark something on the page and press Send: you can follow it here.',
+      };
+      list.append(el('p', { class: 'empty', text: EMPTY[tab.id] }));
     }
     panel.replaceChildren(
       el('header', {}, el('b', { text: 'Your feedback' }),
         el('button', { class: 'ibtn', type: 'button', title: 'Refresh', 'aria-label': 'Refresh', onclick: () => { flush({ force: true }).then(loadHistory); } }, icon('refresh')),
         el('button', { class: 'ibtn', type: 'button', title: 'Close', 'aria-label': 'Close history', onclick: () => toggleHistory(false) }, icon('close'))),
-      stateLine, list);
+      stateLine, tabs, list);
   }
 
   function say(text, kind) {

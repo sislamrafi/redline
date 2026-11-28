@@ -13,7 +13,7 @@ function h(tag, attrs = {}, ...kids) {
     else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else el.setAttribute(k, v === true ? '' : v);
   }
-  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
   return el;
 }
 
@@ -24,7 +24,25 @@ async function api(path, { method = 'GET', body } = {}) {
   return data;
 }
 
-const state = { me: null, requests: [], selected: location.hash.slice(1) || null, filter: 'active' };
+const state = { me: null, requests: [], selected: location.hash.slice(1) || null, tab: null };
+
+// The same tabs as the desktop app's History: what the agent still has to do, what a person has to
+// confirm, what is finished. "Approve" holds public-mode feedback that no agent may see yet.
+const ACTIVE = ['open', 'in_progress', 'partial'];
+const TABS = [
+  { id: 'todo', label: 'To do', key: '1', test: (r) => r.approved && r.marks.some((m) => ACTIVE.includes(m.status)) },
+  { id: 'confirm', label: 'Confirm', key: '2', test: (r) => r.approved && r.marks.some((m) => m.status === 'review') },
+  { id: 'approve', label: 'Approve', key: '3', test: (r) => !r.approved },
+  { id: 'done', label: 'Done', key: '4', test: (r) => r.approved && r.marks.length > 0 && r.marks.every((m) => m.status === 'done' || m.status === 'wontfix') },
+  { id: 'all', label: 'All', key: '5', test: () => true },
+];
+const EMPTY = {
+  todo: 'Nothing for the agent to do. New feedback appears here as soon as someone sends it.',
+  confirm: 'Nothing to confirm. When an agent reports a mark as fixed, it shows up here for you to check.',
+  approve: 'Nothing waiting for approval. Feedback from public mode lands here first.',
+  done: 'Nothing finished yet.',
+  all: 'No feedback yet.',
+};
 
 const ago = (iso) => {
   const s = (Date.now() - Date.parse(iso)) / 1000;
@@ -40,17 +58,38 @@ const fileUrl = (r, rel) => (rel ? `/files/${r.id}/${rel.split('/').slice(2).joi
 
 // ---------- list ----------
 async function loadList() {
-  const f = state.filter;
-  const q = f === 'pending' ? 'approved=0' : f === 'all' ? '' : `status=${f}&approved=1`;
-  state.requests = (await api(`/api/requests?${q}`)).requests;
+  state.all = (await api(`/api/requests?status=all${state.website ? `&project=${encodeURIComponent(state.website)}` : ''}`)).requests;
+  if (!state.tab) {
+    let saved = null;
+    try { saved = localStorage.getItem('redlinez_dash_tab'); } catch { /* ignore */ }
+    // Start where attention is needed, like the desktop app.
+    state.tab = state.all.some(TABS[1].test) && !state.all.some(TABS[0].test) ? 'confirm' : saved && TABS.some((t) => t.id === saved) ? saved : 'todo';
+  }
+  const tab = TABS.find((t) => t.id === state.tab);
+  state.requests = state.all.filter(tab.test);
+  renderTabs();
   renderList();
+}
+
+function renderTabs() {
+  $('tabs').replaceChildren(...TABS.map((t) => {
+    const n = state.all.filter(t.test).length;
+    return h('button', { class: `tab${t.id === state.tab ? ' on' : ''}`, type: 'button', role: 'tab', 'aria-selected': String(t.id === state.tab), title: `${t.label} (${t.key})`,
+      onclick: () => setTab(t.id) }, t.label, h('i', { class: (t.id === 'confirm' || t.id === 'approve') && n ? 'hot' : '' }, String(n)));
+  }));
+}
+
+function setTab(id) {
+  state.tab = id;
+  try { localStorage.setItem('redlinez_dash_tab', id); } catch { /* ignore */ }
+  loadList();
 }
 
 function renderList() {
   const list = $('list');
   list.replaceChildren();
   if (!state.requests.length) {
-    list.append(h('p', { class: 'empty' }, state.filter === 'active' ? 'No feedback needs work. New marks appear here as soon as someone sends them.' : 'Nothing here.'));
+    list.append(h('p', { class: 'empty' }, EMPTY[state.tab] || 'Nothing here.'));
     return;
   }
   for (const r of state.requests) {
@@ -127,7 +166,10 @@ function renderDetail(r) {
   out.push(h('h2', {}, `Marks (${r.marks.length})`));
   for (const m of r.marks) out.push(renderMark(r, m));
 
+  const toConfirm = r.marks.filter((m) => m.status === 'review');
   out.push(h('div', { class: 'actions' },
+    r.approved && toConfirm.length > 0 && h('button', { class: 'btn primary', type: 'button', onclick: () => patch(r, { marks: toConfirm.map((m) => ({ n: m.n, status: 'done' })) }) },
+      toConfirm.length === 1 ? 'Confirm fixed' : `Confirm all ${toConfirm.length} fixed`),
     r.approved && r.status !== 'done' && h('button', { class: 'btn', type: 'button', onclick: () => patch(r, { status: 'done' }) }, 'Mark everything done'),
     r.approved && r.status !== 'open' && h('button', { class: 'btn', type: 'button', onclick: () => patch(r, { status: 'open' }) }, 'Reopen everything'),
     r.approved && h('button', { class: 'btn', type: 'button', onclick: () => patch(r, { approved: false }) }, 'Hide from agents'),
@@ -188,79 +230,300 @@ function remove(r) {
   act(async () => { await api(`/api/requests/${r.id}`, { method: 'DELETE' }); state.selected = null; history.replaceState(null, '', location.pathname); });
 }
 
-// ---------- setup ----------
-const envLines = (base, p, showKey) => `NEXT_PUBLIC_REDLINEZ_SERVER_URL=${base}${showKey ? `\nNEXT_PUBLIC_REDLINEZ_PROJECT_KEY=${p.key}` : ''}`;
-const originsText = (o) => (o === '*' ? 'any website' : o.join(', '));
+// ---------- shared bits for the pages ----------
+const page = () => $('page');
+// Empty slots (no notice to show, admin-only parts) are skipped instead of printed.
+const setPage = (...kids) => page().replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false && k !== ''));
+const isAdmin = () => state.me?.role === 'admin';
+const envLines = (base, p) => `NEXT_PUBLIC_REDLINEZ_SERVER_URL=${base}\nNEXT_PUBLIC_REDLINEZ_PROJECT_KEY=${p.key}`;
+const originsText = (o) => (o === '*' ? 'Any website (no domain set)' : o.join(', '));
+const fmtDate = (iso) => (iso ? new Date(iso).toLocaleString() : '—');
 
-function websiteCard(p, me, base) {
-  const showKey = me.requireKey || p.id !== 'local';
-  const domains = p.allowedOrigins === '*' ? '' : p.allowedOrigins.join(', ');
-  return h('div', { class: 'project' },
-    h('div', { class: 'row' }, h('b', {}, p.name), h('span', { class: 'meta' }, `mode: ${p.mode || 'chosen by the app'} · limit: ${p.monthlyLimit ?? 'server default'}`)),
-    h('dl', { class: 'facts' },
-      h('dt', {}, 'Sends from'), h('dd', {}, originsText(p.allowedOrigins)),
-      h('dt', {}, 'Project key'), h('dd', { class: 'mono' }, p.key),
-      p.secret && me.role === 'admin' && [h('dt', {}, 'Secret'), h('dd', { class: 'mono' }, p.secret)],
-      p.inviteToken && [h('dt', {}, 'Invite link'), h('dd', { class: 'mono' }, `https://your-app.example/?redlinez=${p.inviteToken}`)]),
-    h('p', { class: 'meta' }, 'In your app (.env.local):'),
-    h('pre', {}, envLines(base, p, showKey)),
-    me.role !== 'project' && h('form', { class: 'row', onsubmit: async (e) => {
-      e.preventDefault();
-      const f = new FormData(e.target);
-      try {
-        await api(`/api/projects/${p.id}`, { method: 'PATCH', body: { domains: String(f.get('domains')).split(/[\s,]+/).filter(Boolean), mode: f.get('mode') || null } });
-        openSetup();
-      } catch (err) { alert(err.message); }
-    } },
-      h('input', { name: 'domains', value: domains, placeholder: 'example.com, http://localhost:3000', 'aria-label': `Domains for ${p.name}`, style: 'flex:1' }),
-      h('select', { name: 'mode', 'aria-label': 'Mode' }, ['', 'team', 'public', 'off'].map((v) => h('option', { value: v, selected: (p.mode || '') === v }, v || 'mode: chosen by the app'))),
-      h('button', { class: 'btn small', type: 'submit' }, 'Save'),
-      h('button', { class: 'btn small danger', type: 'button', onclick: async () => {
-        if (!confirm(`Delete ${p.name} and all its feedback? This cannot be undone.`)) return;
-        await api(`/api/projects/${p.id}`, { method: 'DELETE' });
-        openSetup();
-      } }, 'Delete')));
+function copyBtn(text, label = 'Copy') {
+  return h('button', { class: 'btn small', type: 'button', onclick: async (e) => {
+    try { await navigator.clipboard.writeText(text); e.target.textContent = 'Copied'; setTimeout(() => { e.target.textContent = label; }, 1500); } catch { prompt('Copy this:', text); }
+  } }, label);
+}
+function codeBlock(text) { return h('div', { class: 'code' }, h('pre', {}, text), copyBtn(text)); }
+function section(title, ...kids) { return h('section', { class: 'box' }, h('h2', {}, title), ...kids); }
+function notice(kind, ...kids) { return h('div', { class: `notice ${kind}` }, ...kids); }
+function field(label, input, help) { return h('label', { class: 'field' }, h('span', {}, label), input, help && h('small', {}, help)); }
+function form(onsubmit, ...kids) {
+  return h('form', { class: 'form', onsubmit: async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('[type=submit]');
+    if (btn) btn.disabled = true;
+    try { await onsubmit(new FormData(e.target), e.target); } catch (err) { alert(err.message); } finally { if (btn) btn.disabled = false; }
+  } }, ...kids);
+}
+// A secret shown once: copy it now.
+function shownOnce(title, value, note) {
+  return notice('ok', h('b', {}, title), h('p', {}, note || 'Copy it now. It is not shown again.'), codeBlock(value));
 }
 
-async function openSetup(newKey) {
+// ---------- page: websites ----------
+async function pageWebsites(flash) {
+  const { projects } = await api('/api/projects');
   const me = state.me;
-  const dlg = $('setup');
-  const base = me.baseUrl || location.origin;
-  const projects = me.role === 'project' ? [me.project] : (await api('/api/projects')).projects;
-  const tokenHint = me.open ? '' : me.role === 'user' ? ` --header "Authorization: Bearer ${newKey || '<your API key>'}"` : ' --header "Authorization: Bearer <admin token or project secret>"';
-  const body = h('div', { class: 'setup-in' },
-    h('div', { class: 'setup-head' }, h('h1', {}, me.user ? `Setup · ${me.user.email}` : 'Setup'), h('button', { class: 'btn small', type: 'button', onclick: () => dlg.close() }, 'Close')),
-    h('h2', {}, '1. Add Redlinez to your app'),
-    h('pre', {}, 'npm install redlinez-react-js\nnpx redlinez-react-js init'),
-    h('h2', {}, `2. ${me.role === 'project' ? 'Your website' : 'Your websites'}`),
-    !projects.length && h('p', { class: 'meta' }, 'No websites yet. Add one below: you get a project key for its .env file.'),
-    projects.filter(Boolean).map((p) => websiteCard(p, me, base)),
-    me.role !== 'project' && h('form', { class: 'row', onsubmit: async (e) => {
-      e.preventDefault();
-      const f = new FormData(e.target);
-      try {
-        await api('/api/projects', { method: 'POST', body: { name: f.get('name'), domains: String(f.get('domains')).split(/[\s,]+/).filter(Boolean) } });
-        openSetup();
-      } catch (err) { alert(err.message); }
-    } },
-      h('input', { name: 'name', placeholder: 'Website name', required: true, 'aria-label': 'Website name' }),
-      h('input', { name: 'domains', placeholder: 'Domain: example.com', 'aria-label': 'Website domain', style: 'flex:1' }),
-      h('button', { class: 'btn', type: 'submit' }, 'Add website')),
-    h('h2', {}, '3. Connect your agent'),
-    me.role === 'user' && h('div', { class: 'project' },
-      newKey
-        ? h('p', {}, h('b', {}, 'Your new API key. Copy it now, it is not shown again:'), h('pre', {}, newKey))
-        : h('p', { class: 'meta' }, `API key: ••••${me.user.apiKeyHint || ''}. It lets an agent read the feedback of your websites only.`),
-      h('button', { class: 'btn small', type: 'button', onclick: async () => {
-        if (!newKey && !confirm('Make a new API key? The current one stops working.')) return;
-        const r = await api('/api/me/api-key', { method: 'POST' });
-        openSetup(r.apiKey);
-      } }, newKey ? 'Make another' : 'Make a new API key')),
-    h('pre', {}, `claude mcp add --transport http redlinez-server ${base}/mcp${tokenHint}`),
-    !me.open && h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', onclick: async () => { await api('/api/logout', { method: 'POST' }); location.reload(); } }, 'Sign out')));
-  dlg.replaceChildren(body);
-  if (!dlg.open) dlg.showModal();
+  const rows = projects.map((p) => h('tr', {},
+    h('td', {}, h('a', { href: `/websites/${p.id}`, 'data-nav': '' }, p.name)),
+    h('td', { class: 'muted' }, p.allowedOrigins === '*' ? 'any' : p.allowedOrigins.filter((o) => !o.startsWith('https://www.')).map((o) => o.replace(/^https?:\/\//, '')).join(', ')),
+    isAdmin() && h('td', { class: 'muted' }, p.owner?.email || 'no owner'),
+    h('td', {}, p.mode || 'app decides'),
+    h('td', { class: 'num' }, `${p.stats.thisMonth}${p.effectiveLimit ? ` / ${p.effectiveLimit}` : ''}`),
+    h('td', { class: 'num' }, String(p.stats.todo)),
+    h('td', { class: 'num' }, p.stats.review ? h('b', { class: 'hot' }, String(p.stats.review)) : '0'),
+    h('td', { class: 'muted' }, p.stats.lastAt ? ago(p.stats.lastAt) : 'never')));
+  setPage(
+    h('div', { class: 'page-head' }, h('h1', {}, 'Websites'), h('p', { class: 'muted' }, isAdmin() ? 'Every website on this server.' : 'The websites of your account. Each has its own project key for its .env file.')),
+    flash,
+    section('Add a website',
+      form(async (f) => {
+        const r = await api('/api/projects', { method: 'POST', body: { name: f.get('name'), domains: String(f.get('domains')).split(/[\s,]+/).filter(Boolean), ...(isAdmin() && f.get('owner') ? { ownerEmail: f.get('owner') } : {}) } });
+        navigate(`/websites/${r.project.id}`);
+      },
+      h('div', { class: 'row' },
+        field('Name', h('input', { name: 'name', required: true, placeholder: 'Ledgerly' })),
+        field('Domains', h('input', { name: 'domains', placeholder: 'ledgerly.com, http://localhost:3000' }), 'Only pages on these can send feedback. A domain also allows www.'),
+        isAdmin() && field('Owner (email)', h('input', { name: 'owner', type: 'email', placeholder: me.user?.email || 'leave empty' }))),
+      h('button', { class: 'btn primary', type: 'submit' }, 'Add website'))),
+    section(`All websites (${projects.length})`,
+      projects.length
+        ? h('div', { class: 'table-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', {}, 'Domains'), isAdmin() && h('th', {}, 'Owner'), h('th', {}, 'Mode'), h('th', { class: 'num' }, 'This month'), h('th', { class: 'num' }, 'To do'), h('th', { class: 'num' }, 'Confirm'), h('th', {}, 'Last feedback'))),
+          h('tbody', {}, rows)))
+        : h('p', { class: 'muted' }, 'No websites yet. Add one above to get its project key.')));
 }
+
+// ---------- page: one website ----------
+async function pageWebsite(id) {
+  const { project: p } = await api(`/api/projects/${id}`);
+  const base = state.me.baseUrl || location.origin;
+  const st = p.stats;
+  const reload = () => pageWebsite(id);
+  const stat = (label, value, hot) => h('div', { class: `stat${hot ? ' hot' : ''}` }, h('b', {}, String(value)), h('span', {}, label));
+  const domains = p.allowedOrigins === '*' ? '' : p.allowedOrigins.join('\n');
+  const agentAuth = state.me.open ? '' : ` \\\n  --header "Authorization: Bearer ${state.me.user ? '<your account API key>' : p.secret}"`;
+  setPage(
+    h('div', { class: 'page-head' }, h('a', { href: '/websites', 'data-nav': '', class: 'back' }, '← Websites'), h('h1', {}, p.name),
+      h('p', { class: 'muted' }, `${originsText(p.allowedOrigins)}${p.owner ? ` · owner ${p.owner.email}` : ''} · created ${fmtDate(p.createdAt)}`)),
+    h('div', { class: 'stats' },
+      stat('feedback in total', st.total), stat(`this month${p.effectiveLimit ? ` of ${p.effectiveLimit}` : ''}`, st.thisMonth),
+      stat('for the agent', st.todo), stat('to confirm', st.review, st.review > 0), stat('to approve', st.unapproved, st.unapproved > 0),
+      stat('last feedback', st.lastAt ? ago(st.lastAt) : 'never')),
+    h('p', {}, h('a', { href: `/?website=${p.id}`, 'data-nav': '', class: 'btn' }, 'Open this website\'s feedback →')),
+    section('Settings',
+      form(async (f) => {
+        const body = { name: f.get('name'), domains: String(f.get('domains')).split(/[\s,]+/).filter(Boolean), mode: f.get('mode') || null, inviteToken: f.get('invite') || null };
+        if (isAdmin()) { body.monthlyLimit = f.get('limit'); body.ownerEmail = f.get('owner'); }
+        await api(`/api/projects/${p.id}`, { method: 'PATCH', body });
+        reload();
+      },
+      field('Name', h('input', { name: 'name', value: p.name, required: true })),
+      field('Domains', h('textarea', { name: 'domains', rows: 3, placeholder: 'ledgerly.com\nhttp://localhost:3000' }, domains),
+        'One per line. "example.com" allows https://example.com and https://www.example.com. Empty = any website.'),
+      h('div', { class: 'row' },
+        field('Mode', h('select', { name: 'mode' }, [['', 'Chosen by the app'], ['team', 'Team: invited people'], ['public', 'Public: anyone, with approval'], ['off', 'Off']]
+          .map(([v, t]) => h('option', { value: v, selected: (p.mode || '') === v }, t))), 'Overrides NEXT_PUBLIC_REDLINEZ_MODE in the app.'),
+        field('Team invite token', h('input', { name: 'invite', value: p.inviteToken || '', placeholder: 'optional' }), 'People open your site once with ?redlinez=<token>.')),
+      isAdmin() && h('div', { class: 'row' },
+        field('Monthly limit', h('input', { name: 'limit', type: 'number', min: 0, value: p.monthlyLimit ?? '', placeholder: 'server default' }), 'Feedback per calendar month. Empty = server default.'),
+        field('Owner (email)', h('input', { name: 'owner', type: 'email', value: p.owner?.email || '' }), 'Empty = no owner (only admins see it).')),
+      h('button', { class: 'btn primary', type: 'submit' }, 'Save'))),
+    section('Install in the app',
+      h('p', { class: 'muted' }, '1. Add the package and the component:'),
+      codeBlock('npm install redlinez-react-js\nnpx redlinez-react-js init'),
+      h('p', { class: 'muted' }, '2. Put these in the app\'s .env.local (or your host\'s environment variables):'),
+      codeBlock(envLines(base, p)),
+      p.inviteToken && [h('p', { class: 'muted' }, 'Team invite link (the page remembers it):'), codeBlock(`https://${(p.allowedOrigins[0] || 'your-site').replace(/^https?:\/\//, '')}/?redlinez=${p.inviteToken}`)]),
+    section('Connect an agent to this website',
+      h('p', { class: 'muted' }, 'Run in the repository of this website. ?website= keeps the agent on this website even if your account has others.'),
+      codeBlock(`claude mcp add --transport http redlinez-server "${base}/mcp?website=${encodeURIComponent(p.name)}"${agentAuth}`)),
+    section('Keys',
+      h('dl', { class: 'facts' },
+        h('dt', {}, 'Project key'), h('dd', {}, h('code', {}, p.key), ' ', copyBtn(p.key)),
+        h('dd', { class: 'muted wide' }, 'Public: it goes in the app. It can only send feedback, and only from the domains above.'),
+        h('dt', {}, 'Project secret'), h('dd', {}, h('code', { class: 'secret', tabindex: 0, title: 'Click to show' , onclick: (e) => e.target.classList.toggle('shown') }, p.secret), ' ', copyBtn(p.secret)),
+        h('dd', { class: 'muted wide' }, 'Private: reads and updates this website\'s feedback (API, MCP). Never put it in the app.')),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn', type: 'button', onclick: async () => {
+          if (!confirm('Make a new project key? Apps still using the old one stop sending feedback until you update their .env.')) return;
+          await api(`/api/projects/${p.id}/rotate`, { method: 'POST', body: { which: 'key' } }); reload();
+        } }, 'Make a new project key'),
+        h('button', { class: 'btn', type: 'button', onclick: async () => {
+          if (!confirm('Make a new project secret? Anything using the old secret stops working.')) return;
+          await api(`/api/projects/${p.id}/rotate`, { method: 'POST', body: { which: 'secret' } }); reload();
+        } }, 'Make a new project secret'))),
+    section('Danger zone',
+      h('p', { class: 'muted' }, `Deleting removes this website and all ${st.total} pieces of feedback with their screenshots. It cannot be undone.`),
+      h('button', { class: 'btn danger', type: 'button', onclick: async () => {
+        const typed = prompt(`Type the website name (${p.name}) to delete it:`);
+        if (typed !== p.name) return;
+        await api(`/api/projects/${p.id}`, { method: 'DELETE' });
+        navigate('/websites');
+      } }, 'Delete website')));
+}
+
+// ---------- page: account ----------
+async function pageAccount(flash) {
+  const me = state.me;
+  const reload = (f) => api('/api/me').then((m) => { state.me = m; renderNav(); pageAccount(f); });
+  if (!me.user) {
+    setPage(h('div', { class: 'page-head' }, h('h1', {}, 'Account')),
+      section(me.open ? 'Open local server' : 'Signed in with a token',
+        h('p', {}, me.open ? 'This server runs on your machine without accounts: anyone on it can use the dashboard. Accounts are for a server others can reach (set REDLINEZ_ADMIN_TOKEN).'
+          : `You are signed in with ${me.role === 'admin' ? 'the admin token' : 'a project secret'}, not an account. Create accounts on the Users page and sign in with one to get a profile and an API key.`),
+        !me.open && h('button', { class: 'btn', type: 'button', onclick: signOut }, 'Sign out')));
+    return;
+  }
+  const { sessions } = await api('/api/me/sessions');
+  setPage(
+    h('div', { class: 'page-head' }, h('h1', {}, 'Account'), h('p', { class: 'muted' }, `${me.user.email} · ${me.user.role}`)),
+    flash,
+    section('Profile',
+      form(async (f) => { await api('/api/me', { method: 'PATCH', body: { name: f.get('name') } }); reload(notice('ok', 'Saved.')); },
+        h('div', { class: 'row' },
+          field('Email', h('input', { value: me.user.email, disabled: true })),
+          field('Name', h('input', { name: 'name', value: me.user.name || '' })),
+          field('Role', h('input', { value: me.user.role === 'admin' ? 'Admin: every website and account' : 'Member: your own websites', disabled: true }))),
+        h('button', { class: 'btn primary', type: 'submit' }, 'Save'))),
+    section('Password',
+      form(async (f, el) => {
+        if (f.get('next') !== f.get('again')) throw new Error('The new passwords do not match');
+        await api('/api/me/password', { method: 'POST', body: { current: f.get('current'), next: f.get('next') } });
+        el.reset();
+        reload(notice('ok', 'Password changed. Your other devices were signed out.'));
+      },
+        h('div', { class: 'row' },
+          field('Current password', h('input', { name: 'current', type: 'password', autocomplete: 'current-password', required: true })),
+          field('New password', h('input', { name: 'next', type: 'password', autocomplete: 'new-password', minlength: 8, required: true }), 'At least 8 characters.'),
+          field('New password again', h('input', { name: 'again', type: 'password', autocomplete: 'new-password', minlength: 8, required: true }))),
+        h('button', { class: 'btn primary', type: 'submit' }, 'Change password'))),
+    section('API key for your agent',
+      h('p', {}, `Current key: ••••${me.user.apiKeyHint || ''}. It lets an agent read and update the feedback of ${me.user.role === 'admin' ? 'every website' : 'your websites'} over MCP.`),
+      h('p', { class: 'muted' }, 'Add ?website=<name or domain> to the MCP URL to keep an agent on one website (see each website\'s page).'),
+      h('button', { class: 'btn', type: 'button', onclick: async () => {
+        if (!confirm('Make a new API key? The current one stops working immediately.')) return;
+        const r = await api('/api/me/api-key', { method: 'POST' });
+        pageAccount(shownOnce('Your new API key', r.apiKey));
+      } }, 'Make a new API key')),
+    section('Sign-ins',
+      h('p', {}, `You are signed in on ${sessions} device${sessions === 1 ? '' : 's'}.`),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn', type: 'button', onclick: async () => { await api('/api/me/sessions', { method: 'DELETE' }); reload(notice('ok', 'Signed out everywhere else.')); } }, 'Sign out everywhere else'),
+        h('button', { class: 'btn', type: 'button', onclick: signOut }, 'Sign out'))));
+}
+
+// ---------- page: users (admins) ----------
+async function pageUsers(flash) {
+  if (!isAdmin()) { setPage(notice('warn', 'Only admins can manage accounts.')); return; }
+  const { users } = await api('/api/users');
+  const reload = (f) => pageUsers(f);
+  const self = (u) => state.me.user?.id === u.id;
+  const rows = users.map((u) => h('tr', { class: u.disabled ? 'off' : '' },
+    h('td', {}, h('b', {}, u.email), u.name && h('div', { class: 'muted' }, u.name)),
+    h('td', {}, h('select', { 'aria-label': `Role of ${u.email}`, disabled: self(u), onchange: async (e) => {
+      try { await api(`/api/users/${u.id}`, { method: 'PATCH', body: { role: e.target.value } }); reload(notice('ok', `${u.email} is now ${e.target.value}.`)); } catch (err) { alert(err.message); reload(); }
+    } }, ['member', 'admin'].map((r) => h('option', { value: r, selected: u.role === r }, r)))),
+    h('td', {}, u.websites.length ? u.websites.map((w, i) => [i ? ', ' : '', h('a', { href: `/websites/${w.id}`, 'data-nav': '' }, w.name)]) : h('span', { class: 'muted' }, 'none')),
+    h('td', { class: 'num' }, String(u.sessions)),
+    h('td', {}, u.disabled ? h('span', { class: 'chip wontfix' }, 'Disabled') : h('span', { class: 'chip done' }, 'Active')),
+    h('td', { class: 'muted' }, new Date(u.createdAt).toLocaleDateString()),
+    h('td', {}, h('div', { class: 'actions-cell' },
+      h('button', { class: 'btn small', type: 'button', onclick: async () => {
+        if (!confirm(`Reset the password of ${u.email}? They are signed out everywhere.`)) return;
+        const r = await api(`/api/users/${u.id}/reset-password`, { method: 'POST' });
+        reload(shownOnce(`New password for ${u.email}`, r.password, 'Give it to them; they can change it on their Account page. It is not shown again.'));
+      } }, 'Reset password'),
+      h('button', { class: 'btn small', type: 'button', onclick: async () => {
+        if (!confirm(`Make a new API key for ${u.email}? Their current key stops working.`)) return;
+        const r = await api(`/api/users/${u.id}/api-key`, { method: 'POST' });
+        reload(shownOnce(`New API key for ${u.email}`, r.apiKey));
+      } }, 'New API key'),
+      !self(u) && h('button', { class: 'btn small', type: 'button', onclick: async () => {
+        await api(`/api/users/${u.id}`, { method: 'PATCH', body: { disabled: !u.disabled } });
+        reload(notice('ok', `${u.email} is ${u.disabled ? 'active again' : 'disabled: they cannot sign in, and their API key stops working'}.`));
+      } }, u.disabled ? 'Enable' : 'Disable'),
+      !self(u) && h('button', { class: 'btn small danger', type: 'button', onclick: async () => {
+        if (!confirm(`Delete the account ${u.email}? Their websites stay (without an owner) for you to reassign or delete.`)) return;
+        await api(`/api/users/${u.id}`, { method: 'DELETE' });
+        reload(notice('ok', `${u.email} was deleted.`));
+      } }, 'Delete')))));
+  setPage(
+    h('div', { class: 'page-head' }, h('h1', {}, 'Users'), h('p', { class: 'muted' }, 'Members see and manage only their own websites. Admins see every website and manage accounts.')),
+    flash,
+    section('Add an account',
+      form(async (f, el) => {
+        const r = await api('/api/users', { method: 'POST', body: { email: f.get('email'), name: f.get('name'), role: f.get('role'), password: f.get('password') || undefined } });
+        el.reset();
+        reload(notice('ok', h('b', {}, `Account created for ${r.user.email}.`),
+          r.password && [h('p', {}, 'Their password (shown once):'), codeBlock(r.password)],
+          h('p', {}, 'Their API key for an agent (shown once):'), codeBlock(r.apiKey)));
+      },
+        h('div', { class: 'row' },
+          field('Email', h('input', { name: 'email', type: 'email', required: true })),
+          field('Name', h('input', { name: 'name' })),
+          field('Role', h('select', { name: 'role' }, h('option', { value: 'member' }, 'member'), h('option', { value: 'admin' }, 'admin'))),
+          field('Password', h('input', { name: 'password', type: 'password', autocomplete: 'new-password', minlength: 8, placeholder: 'empty = generate one' }))),
+        h('button', { class: 'btn primary', type: 'submit' }, 'Create account'))),
+    section(`Accounts (${users.length})`,
+      users.length
+        ? h('div', { class: 'table-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, h('th', {}, 'Account'), h('th', {}, 'Role'), h('th', {}, 'Websites'), h('th', { class: 'num' }, 'Sign-ins'), h('th', {}, 'Status'), h('th', {}, 'Created'), h('th', {}, ''))),
+          h('tbody', {}, rows)))
+        : h('p', { class: 'muted' }, 'No accounts yet.')));
+}
+
+// ---------- navigation ----------
+async function signOut() { await api('/api/logout', { method: 'POST' }); location.href = '/'; }
+
+function renderNav() {
+  $('nav').hidden = false;
+  document.querySelector('[data-page="users"]').hidden = !isAdmin();
+  const me = state.me;
+  $('whoami').textContent = me.user ? `${me.user.name || me.user.email}${me.role === 'admin' ? ' · admin' : ''}` : me.open ? 'local' : me.role === 'admin' ? 'admin token' : me.project ? `project: ${me.project.name}` : '';
+}
+
+function navigate(path) {
+  if (location.pathname + location.search !== path) history.pushState(null, '', path);
+  route();
+}
+
+async function route() {
+  const p = location.pathname;
+  const name = p === '/' ? 'feedback' : p.startsWith('/websites') ? 'websites' : p.slice(1);
+  document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.page === name));
+  const feedback = name === 'feedback';
+  $('app').hidden = !feedback;
+  page().hidden = feedback;
+  try {
+    if (feedback) {
+      state.website = new URLSearchParams(location.search).get('website') || null;
+      await loadList();
+      if (!state.selected && state.requests[0]) state.selected = state.requests[0].id;
+      renderList();
+      loadDetail();
+      return;
+    }
+    setPage(h('p', { class: 'muted' }, 'Loading…'));
+    const m = /^\/websites\/([\w-]+)$/.exec(p);
+    if (m) await pageWebsite(m[1]);
+    else if (name === 'websites') await pageWebsites();
+    else if (name === 'account') await pageAccount();
+    else if (name === 'users') await pageUsers();
+    else setPage(notice('warn', 'Page not found.'));
+  } catch (e) {
+    setPage(notice('warn', e.message));
+  }
+}
+
+document.addEventListener('click', (e) => {
+  const a = e.target.closest?.('a[data-nav]');
+  if (!a || e.metaKey || e.ctrlKey || e.shiftKey || a.target) return;
+  e.preventDefault();
+  navigate(a.getAttribute('href'));
+});
+window.addEventListener('popstate', route);
 
 // ---------- boot ----------
 function live() {
@@ -273,6 +536,7 @@ function live() {
     const ev = JSON.parse(e.data);
     clearTimeout(timer);
     timer = setTimeout(async () => {
+      if ($('app').hidden) return;
       await loadList();
       if (ev.type === 'created' && !state.selected) select(ev.id);
       else if (ev.id === state.selected) loadDetail();
@@ -289,13 +553,18 @@ async function boot() {
     $('email').focus();
     return;
   }
-  $('app').hidden = false;
+  renderNav();
   const newKey = sessionStorage.getItem('redlinez_new_key');
-  if (newKey) { sessionStorage.removeItem('redlinez_new_key'); openSetup(newKey); }
-  await loadList();
-  if (!state.selected && state.requests[0]) state.selected = state.requests[0].id;
-  renderList();
-  loadDetail();
+  if (newKey) {
+    // Just signed up: start on the Websites page with the API key shown once.
+    sessionStorage.removeItem('redlinez_new_key');
+    history.replaceState(null, '', '/websites');
+    $('page').hidden = false;
+    await pageWebsites(shownOnce('Welcome! Your API key for your agent', newKey, 'Copy it now: it is not shown again. Next, add your website below.'));
+    document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.page === 'websites'));
+  } else {
+    await route();
+  }
   live();
 }
 
@@ -318,8 +587,11 @@ $('signup-link').addEventListener('click', () => {
   $('login-submit').textContent = signingUp ? 'Create account' : 'Sign in';
   $('signup-link').textContent = signingUp ? 'I have an account' : 'Create an account';
 });
-$('filter').addEventListener('change', (e) => { state.filter = e.target.value; loadList(); });
-$('setup-btn').addEventListener('click', () => (state.me ? openSetup().catch((e) => alert(e.message)) : $('token').focus()));
+window.addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey || /^(input|textarea|select)$/i.test(e.target.localName) || $('app').hidden) return;
+  const t = TABS.find((x) => x.key === e.key);
+  if (t) setTab(t.id);
+});
 $('zoom').addEventListener('click', () => $('zoom').close());
 window.addEventListener('hashchange', () => { state.selected = location.hash.slice(1) || null; renderList(); loadDetail(); });
 boot();
