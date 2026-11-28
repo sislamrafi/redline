@@ -43,6 +43,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 15.09 8.26 22 9.27l-5 4.87 1.18 6.88L12 17.77 5.82 21l1.18-6.88-5-4.87 6.91-1.01L12 2Z"/></svg>
         Star
       </a>
+      <a class="btn secondary" href="https://server.redlinez.dev/">Sign in</a>
       <a class="btn primary" href="#download">Download</a>
       <button type="button" class="menu-toggle" aria-label="Open menu" aria-expanded="false" aria-controls="site-menu">
         <span></span><span></span><span></span>
@@ -56,6 +57,8 @@
       <a href="#download">Download</a>
       <a href="https://github.com/sislamrafi/redline#readme" target="_blank" rel="noopener">Docs</a>
       <a href="https://github.com/sislamrafi/redline" target="_blank" rel="noopener">GitHub ↗</a>
+      <a href="https://server.redlinez.dev/">Sign in</a>
+      <a href="https://server.redlinez.dev/signup">Create free account</a>
     </div>
   </header>
 
@@ -469,15 +472,18 @@ claude mcp add --transport http redlinez-server \
       <section class="hosting" id="hosting" aria-labelledby="hosting-title">
         <div class="section-head">
           <p class="eyebrow">Hosting</p>
-          <h2 id="hosting-title">Run it yourself today. <span class="accent">Hosted is on the way.</span></h2>
+          <h2 id="hosting-title">Use our server for free. <span class="accent">Or run your own.</span></h2>
         </div>
         <div class="platforms">
-          <article class="platform">
-            <span class="index">FREE HOSTED <i class="soon">Coming soon</i></span>
-            <h3>Redlinez Cloud</h3>
-            <p>A free hosted tier with limits, so you don't have to run the server yourself.</p>
-            <ul><li>Hosted dashboard and MCP endpoint</li><li>Usage limits apply</li><li>Not live yet</li></ul>
-            <span class="btn is-soon" aria-disabled="true">Coming soon</span>
+          <article class="platform recommended">
+            <span class="index">FREE HOSTED <i class="soon now">Available now</i></span>
+            <h3>Redlinez Server</h3>
+            <p>Create an account on <code>server.redlinez.dev</code>, add your website, paste two lines into <code>.env</code> and connect your agent. Nothing to run.</p>
+            <ul><li>Dashboard, team members and an MCP endpoint</li><li>Up to 5 websites, 500 pieces of feedback per website per month</li><li>Screenshots kept for 90 days; visitor IPs stored hashed</li></ul>
+            <div class="platform-actions">
+              <a class="btn primary" href="https://server.redlinez.dev/signup">Create free account</a>
+              <a class="btn secondary" href="https://server.redlinez.dev/">Sign in</a>
+            </div>
           </article>
           <article class="platform">
             <span class="index">PAID HOSTED <i class="soon">Coming soon</i></span>
@@ -486,12 +492,12 @@ claude mcp add --transport http redlinez-server \
             <ul><li>Hosted dashboard and MCP endpoint</li><li>Details to be announced</li><li>Not live yet</li></ul>
             <span class="btn is-soon" aria-disabled="true">Coming soon</span>
           </article>
-          <article class="platform recommended">
+          <article class="platform">
             <span class="index">SELF-HOSTED <i class="soon now">Available now</i></span>
             <h3>Your own server</h3>
             <p>Run the open source <code>redlinez-server</code> on your machine or your own infrastructure.</p>
             <ul><li>MIT licensed</li><li>SQLite and image files, on your disk</li><li>Node 22.13 or newer</li></ul>
-            <a class="btn primary" href="https://www.npmjs.com/package/redlinez-server" target="_blank" rel="noopener">Self-host it</a>
+            <a class="btn secondary" href="https://www.npmjs.com/package/redlinez-server" target="_blank" rel="noopener">Self-host it</a>
           </article>
         </div>
       </section>
@@ -638,6 +644,11 @@ npm run app</code></pre>
             <a href="#hosting">Hosting</a>
             <a href="#agents">Agents</a>
             <a href="#download">Download</a>
+          </div>
+          <div>
+            <b>Server</b>
+            <a href="https://server.redlinez.dev/signup">Create free account</a>
+            <a href="https://server.redlinez.dev/">Sign in</a>
           </div>
           <div>
             <b>Developers</b>

@@ -528,6 +528,10 @@ main:focus { outline: none; }
 .tools-table span code { color: var(--dark-fg); }
 .soon { margin-left: 8px; padding: 2px 7px; border: 1px solid var(--dark-line); border-radius: 3px; font-style: normal; color: var(--dark-muted); white-space: nowrap; }
 .soon.now { border-color: var(--done); color: #8fcf9f; }
+.platform-actions { margin-top: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+.platform-actions .btn { margin-top: 0; flex: 1 1 auto; }
+.platform .btn.secondary { background: transparent; color: var(--dark-fg); border-color: var(--dark-line); }
+.platform .btn.secondary:hover { background: var(--dark-fg); color: var(--dark); border-color: var(--dark-fg); }
 .platform .btn.is-soon, .platform .btn.is-soon:hover { background: transparent; border-color: var(--dark-line); color: var(--dark-muted); cursor: default; transform: none; }
 
 
