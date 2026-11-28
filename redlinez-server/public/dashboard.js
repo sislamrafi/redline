@@ -37,11 +37,11 @@ const TABS = [
   { id: 'all', label: 'All', key: '5', test: () => true },
 ];
 const EMPTY = {
-  todo: 'Nothing for the agent to do. New feedback appears here as soon as someone sends it.',
+  todo: 'Nothing for the agent to do. New feedback appears here as soon as someone sends it. Project keys: Websites page.',
   confirm: 'Nothing to confirm. When an agent reports a mark as fixed, it shows up here for you to check.',
   approve: 'Nothing waiting for approval. Feedback from public mode lands here first.',
   done: 'Nothing finished yet.',
-  all: 'No feedback yet.',
+  all: 'No feedback yet. Your project keys are on the Websites page.',
 };
 
 const ago = (iso) => {
@@ -269,6 +269,7 @@ async function pageWebsites(flash) {
     h('td', {}, h('a', { href: `/websites/${p.id}`, 'data-nav': '' }, p.name), p.access === 'member' && h('div', { class: 'muted' }, 'team member')),
     h('td', { class: 'muted' }, p.allowedOrigins === '*' ? 'any' : p.allowedOrigins.filter((o) => !o.startsWith('https://www.')).map((o) => o.replace(/^https?:\/\//, '')).join(', ')),
     isAdmin() && h('td', { class: 'muted' }, p.owner?.email || 'no owner'),
+    h('td', {}, h('span', { class: 'keycell' }, h('code', {}, p.key), copyBtn(p.key))),
     h('td', {}, p.mode || 'app decides'),
     h('td', { class: 'num' }, `${p.stats.thisMonth}${p.effectiveLimit ? ` / ${p.effectiveLimit}` : ''}`),
     h('td', { class: 'num' }, String(p.stats.todo)),
@@ -287,10 +288,11 @@ async function pageWebsites(flash) {
         field('Domains', h('input', { name: 'domains', placeholder: 'ledgerly.com, http://localhost:3000' }), 'Only pages on these can send feedback. A domain also allows www.'),
         isAdmin() && field('Owner (email)', h('input', { name: 'owner', type: 'email', placeholder: me.user?.email || 'leave empty' }))),
       h('button', { class: 'btn primary', type: 'submit' }, 'Add website'))),
+    projects.length > 0 && h('p', { class: 'muted' }, 'The project key goes in your app\'s .env (it is public). Click a website for the full setup, its team and the agent command.'),
     section(`All websites (${projects.length})`,
       projects.length
         ? h('div', { class: 'table-wrap' }, h('table', {},
-          h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', {}, 'Domains'), isAdmin() && h('th', {}, 'Owner'), h('th', {}, 'Mode'), h('th', { class: 'num' }, 'This month'), h('th', { class: 'num' }, 'To do'), h('th', { class: 'num' }, 'Confirm'), h('th', {}, 'Last feedback'))),
+          h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', {}, 'Domains'), isAdmin() && h('th', {}, 'Owner'), h('th', {}, 'Project key'), h('th', {}, 'Mode'), h('th', { class: 'num' }, 'This month'), h('th', { class: 'num' }, 'To do'), h('th', { class: 'num' }, 'Confirm'), h('th', {}, 'Last feedback'))),
           h('tbody', {}, rows)))
         : h('p', { class: 'muted' }, 'No websites yet. Add one above to get its project key.')));
 }
@@ -590,6 +592,15 @@ async function boot() {
     await pageWebsites(shownOnce('Welcome! Your API key for your agent', newKey, 'Copy it now: it is not shown again. Next, add your website below.'));
     document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.page === 'websites'));
   } else {
+    // Just signed in: with no feedback yet, start where the project keys are.
+    if (sessionStorage.getItem('redlinez_after_login') && location.pathname === '/') {
+      sessionStorage.removeItem('redlinez_after_login');
+      try {
+        const { requests } = await api('/api/requests?status=all');
+        if (!requests.length) history.replaceState(null, '', '/websites');
+      } catch { /* stay on Feedback */ }
+    }
+    sessionStorage.removeItem('redlinez_after_login');
     await route();
   }
   live();
@@ -600,6 +611,7 @@ $('login').addEventListener('submit', async (e) => {
   e.preventDefault();
   const token = $('token').value.trim();
   try {
+    sessionStorage.setItem('redlinez_after_login', '1');
     if (token) await api('/api/login', { method: 'POST', body: { token } });
     else if (signingUp) {
       const r = await api('/api/signup', { method: 'POST', body: { email: $('email').value, password: $('password').value, name: $('name').value } });

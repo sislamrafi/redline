@@ -175,3 +175,5 @@ a.btn { display: inline-block; text-decoration: none; }
 .auth-tabs button.on { background: var(--surface); color: var(--fg); box-shadow: 0 1px 3px rgb(0 0 0 / .12); }
 .login .fine { font-size: 12px; margin-top: 10px; }
 .login input { width: 100%; }
+.keycell { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.keycell code { font-size: 12px; }
