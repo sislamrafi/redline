@@ -239,6 +239,54 @@ call get_edit_request, fix each mark in this codebase, and set each one to "revi
     });
   });
 
+  /* ── setup section: a prompt that makes the user's agent add Redlinez to their project ── */
+  const promptEl = $('#setupPrompt');
+  if (promptEl) {
+    const site = $('#su-site'), pk = $('#su-pk'), api = $('#su-api');
+    const val = (el) => el.value.trim();
+    const render = () => {
+      const name = val(site), key = val(pk), token = val(api);
+      const keyText = key || '<PROJECT_KEY: ask me; it is on my website’s page on server.redlinez.dev>';
+      const apiText = token || '<API_KEY: ask me; it is on my Account page on server.redlinez.dev>';
+      const mcpUrl = `https://server.redlinez.dev/mcp${name ? `?website=${encodeURIComponent(name)}` : ''}`;
+      promptEl.textContent = `Add Redlinez in-app visual feedback to this project, then connect yourself to its feedback.
+Package docs: https://www.npmjs.com/package/redlinez-react-js
+Server: https://server.redlinez.dev${name ? `\nWebsite on the server: ${name}` : ''}
+Project key (public, goes in the app): ${keyText}
+
+1. Detect the framework and the package manager (npm, pnpm, yarn or bun, from the lockfile).
+2. Install redlinez-react-js with that package manager.
+3. Add the <Redlinez /> component once, at the root of the app:
+   - Next.js App Router: app/layout, inside <body>, after {children}.
+   - Next.js Pages Router: pages/_app, next to <Component {...pageProps} />.
+   - Vite, Create React App or other React: the root component, next to <App />.
+   \`npx redlinez-react-js init\` does this; check what it changed.
+4. Environment variables (create the file if missing, keep what is there):
+   - Next.js, .env.local:
+     NEXT_PUBLIC_REDLINEZ_SERVER_URL=https://server.redlinez.dev
+     NEXT_PUBLIC_REDLINEZ_PROJECT_KEY=${keyText}
+   - Vite, .env.local: VITE_REDLINEZ_SERVER_URL and VITE_REDLINEZ_PROJECT_KEY, passed as props:
+     <Redlinez mode={import.meta.env.VITE_REDLINEZ_MODE} serverUrl={import.meta.env.VITE_REDLINEZ_SERVER_URL} projectKey={import.meta.env.VITE_REDLINEZ_PROJECT_KEY} />
+   - Create React App, .env.development.local: REACT_APP_REDLINEZ_SERVER_URL and REACT_APP_REDLINEZ_PROJECT_KEY.
+   If the project has a .env.example, add the same names there without values.
+5. If the app has signed-in users, pass the current one from the existing auth: <Redlinez user={{ id, name, email }} />. Do not add new auth code.
+6. Production builds hide the Redline button by default. Keep it that way unless I ask; to collect feedback on a deployed site,
+   set NEXT_PUBLIC_REDLINEZ_MODE=team (invited people) or public (anyone, approved by me first).
+7. Change nothing else. Make sure the type check and build pass, start the dev server, and tell me where to find the
+   Redline button (bottom right, or Alt+Shift+R).
+8. Connect yourself to the Redlinez server over MCP (HTTP). In Claude Code run:
+   claude mcp add --transport http redlinez-server "${mcpUrl}" --header "Authorization: Bearer ${apiText}"
+   Other agents: add an HTTP MCP server with that URL and that Authorization header in their MCP settings.
+   The API key is private: keep it out of git and out of the app. Tell me if you need a restart to see the new tools.
+9. From then on, when I say "apply my redlinez feedback": call get_edit_request, fix each mark in this codebase,
+   and report each one with update_edit_request_status ("review" and a note naming the file you changed). Never set "done".`;
+    };
+    [site, pk, api].forEach((el) => el.addEventListener('input', render));
+    render();
+    const btn = $('#copySetup');
+    btn?.addEventListener('click', () => copy(promptEl.textContent, btn));
+  }
+
   /* ── pixel dither band into the dark section ── */
   const canvas = $('.dither');
   if (canvas) {

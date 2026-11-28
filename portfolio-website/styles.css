@@ -596,3 +596,19 @@ main:focus { outline: none; }
 .pkg-links svg { width: 22px; height: 22px; fill: #cb3837; flex: none; }
 .pkg-links span { font-weight: 600; }
 .pkg-links code { font-size: 13px; }
+
+/* ───────── set up with your agent ───────── */
+.agent-setup { max-width: var(--max); margin: 0 auto; padding: 0 var(--gutter) clamp(96px, 12vw, 160px); }
+.setup-steps { margin: 0 0 22px; padding-left: 20px; display: grid; gap: 14px; color: var(--muted); font-size: 15px; line-height: 1.55; }
+.setup-steps b { color: var(--fg); }
+.setup-steps a { color: var(--accent-ink); }
+.setup-steps code { font-size: 13px; }
+.setup-fields { display: grid; gap: 10px; }
+.setup-fields label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--fg); }
+.setup-fields small { font-weight: 400; color: var(--muted); }
+.setup-fields input { font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); width: 100%; }
+.setup-fields input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
+.setup-note { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+.prompt-box .prompt-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--dark-line); color: var(--dark-muted); font-size: 13px; }
+.prompt-box .copy-code { position: static; }
+.prompt-box pre { margin: 0; padding: 18px 20px; max-height: 460px; overflow: auto; font-size: 12.5px; line-height: 1.65; color: #f1f1ea; white-space: pre-wrap; word-break: break-word; }

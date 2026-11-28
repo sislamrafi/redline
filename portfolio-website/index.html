@@ -17,7 +17,7 @@
   <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
   <link rel="alternate icon" href="assets/favicon.png" type="image/png">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=20261128b">
   <script type="application/ld+json">
   {"@context":"https://schema.org","@type":"SoftwareApplication","name":"Redlinez","url":"https://redlinez.dev","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Windows, Linux","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"sameAs":["https://github.com/sislamrafi/redline"]}
   </script>
@@ -33,6 +33,7 @@
     <nav class="nav-links" aria-label="Main navigation">
       <a href="#how">How it works</a>
       <a href="#sdk">Web SDK</a>
+      <a href="#setup">Setup</a>
       <a href="#server">Server</a>
       <a href="#hosting">Hosting</a>
       <a href="#download">Download</a>
@@ -52,6 +53,7 @@
     <div id="site-menu" class="site-menu" hidden>
       <a href="#how">How it works</a>
       <a href="#sdk">Web SDK</a>
+      <a href="#setup">Setup with your agent</a>
       <a href="#server">Server</a>
       <a href="#hosting">Hosting</a>
       <a href="#download">Download</a>
@@ -406,6 +408,45 @@ npx redlinez-react-js init</code></pre>
       </ol>
     </section>
 
+    <!-- ───────── SET UP WITH YOUR AGENT ───────── -->
+    <section class="agent-setup" id="setup" aria-labelledby="setup-title">
+      <div class="section-head">
+        <p class="eyebrow">Set up with your agent / server.redlinez.dev</p>
+        <h2 id="setup-title">Paste one prompt. <span class="accent">Your agent adds it.</span></h2>
+      </div>
+
+      <div class="split">
+        <div>
+          <ol class="setup-steps">
+            <li>
+              <b>Create a free account</b> on <a href="https://server.redlinez.dev/signup">server.redlinez.dev</a>.
+              Your <b>API key</b> (<code>rlz_uk_…</code>) is shown once: copy it. You can make a new one any time under <i>Account</i>.
+            </li>
+            <li>
+              <b>Add your website</b> under <i>Websites</i>: its name and domain (add <code>http://localhost:3000</code> for local work).
+              Its page shows the <b>project key</b> (<code>rlz_pk_…</code>).
+            </li>
+            <li>
+              <b>Fill these in</b>, copy the prompt and paste it into Claude Code, Cursor, Codex or any agent, inside your project.
+              The agent installs the package, wires it into your app and connects itself to your feedback.
+            </li>
+          </ol>
+          <div class="setup-fields">
+            <label><span>Website name</span><input id="su-site" type="text" placeholder="Ledgerly" autocomplete="off" spellcheck="false"></label>
+            <label><span>Project key</span><input id="su-pk" type="text" placeholder="rlz_pk_…" autocomplete="off" spellcheck="false"></label>
+            <label><span>API key <small>(private)</small></span><input id="su-api" type="password" placeholder="rlz_uk_…" autocomplete="off" spellcheck="false"></label>
+          </div>
+          <p class="setup-note">These stay in this page: nothing is sent or saved. Leave a field empty and the agent will ask you for it.</p>
+        </div>
+
+        <div class="config prompt-box">
+          <div class="prompt-head"><span>Prompt for your agent</span><button class="copy-code" type="button" id="copySetup">Copy prompt</button></div>
+          <pre><code id="setupPrompt"></code></pre>
+          <p class="config-note">Works with any framework the package supports: Next.js (App and Pages Router), Vite and Create React App.</p>
+        </div>
+      </div>
+    </section>
+
     <!-- ───────── DARK SECTIONS ───────── -->
     <div class="dark-sections">
       <canvas class="dither" aria-hidden="true"></canvas>
@@ -648,6 +689,7 @@ npm run app</code></pre>
             <b>Product</b>
             <a href="#how">How it works</a>
             <a href="#sdk">Web SDK</a>
+            <a href="#setup">Setup with your agent</a>
             <a href="#server">Server</a>
             <a href="#hosting">Hosting</a>
             <a href="#agents">Agents</a>
@@ -677,6 +719,6 @@ npm run app</code></pre>
     </div>
   </main>
 
-  <script src="main.js" defer></script>
+  <script src="main.js?v=20261128b" defer></script>
 </body>
 </html>
