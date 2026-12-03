@@ -283,7 +283,8 @@ async function pageWebsites(flash) {
   const me = state.me;
   const rows = projects.map((p) => h('tr', {},
     h('td', {}, h('a', { href: `/websites/${p.id}`, 'data-nav': '' }, p.name), p.access === 'member' && h('div', { class: 'muted' }, 'team member')),
-    h('td', { class: 'muted' }, p.allowedOrigins === '*' ? 'any' : p.allowedOrigins.filter((o) => !o.startsWith('https://www.')).map((o) => o.replace(/^https?:\/\//, '')).join(', ')),
+    h('td', { class: 'muted' }, p.allowedOrigins === '*' ? 'any' : p.allowedOrigins.filter((o) => !o.startsWith('https://www.')).map((o) => o.replace(/^https?:\/\//, '')).join(', '),
+      p.access !== 'member' && p.blockedCount > 0 && h('div', {}, h('a', { href: `/websites/${p.id}#blocked`, 'data-nav': '', class: 'hot' }, `${p.blockedCount} blocked origin${p.blockedCount === 1 ? '' : 's'}`))),
     isAdmin() && h('td', { class: 'muted' }, p.owner?.email || 'no owner'),
     h('td', {}, h('span', { class: 'keycell' }, h('code', {}, p.key), copyBtn(p.key))),
     h('td', {}, p.mode || 'app decides'),
@@ -350,6 +351,31 @@ function originsSection(p, reload) {
     h('div', { class: 'row quick' }, quick('localhost, any port', 'http://localhost:*'), quick('http://localhost:3000', 'http://localhost:3000'), quick('127.0.0.1, any port', 'http://127.0.0.1:*')));
 }
 
+// Pages that tried to use this website's key from an origin it does not allow. One click allows one.
+function blockedSection(p, reload) {
+  const list = p.blocked || [];
+  if (!list.length) return null;
+  const act = async (method, origin, question) => {
+    if (question && !confirm(question)) return;
+    try { await api(`/api/projects/${p.id}/blocked`, { method, body: { origin } }); reload(); } catch (e) { alert(e.message); }
+  };
+  if (location.hash === '#blocked') requestAnimationFrame(() => $('blocked')?.scrollIntoView({ block: 'start' }));
+  return h('section', { class: 'box blocked', id: 'blocked' },
+    h('h2', {}, `Blocked requests (${list.length})`),
+    h('p', { class: 'muted' }, 'These pages tried to use this website\'s project key but their origin is not allowed, so the Redline button did not work there. ' +
+      'Allow the ones that are yours (staging, previews, a new domain). Anyone can send a fake origin to the server, so only allow domains you recognise.'),
+    h('div', { class: 'table-wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Origin'), h('th', { class: 'num' }, 'Attempts'), h('th', {}, 'First'), h('th', {}, 'Last'), h('th', {}, ''))),
+      h('tbody', {}, list.map((b) => h('tr', {},
+        h('td', {}, h('code', {}, b.origin)),
+        h('td', { class: 'num' }, String(b.count)),
+        h('td', { class: 'muted' }, ago(b.firstAt)),
+        h('td', { class: 'muted' }, ago(b.lastAt)),
+        h('td', { class: 'num nowrap' },
+          h('button', { class: 'btn small primary', type: 'button', onclick: () => act('POST', b.origin, `Allow ${b.origin} to use this website's project key?`) }, 'Allow'), ' ',
+          h('button', { class: 'btn small', type: 'button', onclick: () => act('DELETE', b.origin) }, 'Dismiss'))))))));
+}
+
 // ---------- page: one website ----------
 async function pageWebsite(id) {
   const { project: p } = await api(`/api/projects/${id}`);
@@ -368,6 +394,7 @@ async function pageWebsite(id) {
       stat('for the agent', st.todo), stat('to confirm', st.review, st.review > 0), stat('to approve', st.unapproved, st.unapproved > 0),
       stat('last feedback', st.lastAt ? ago(st.lastAt) : 'never')),
     h('p', {}, h('a', { href: `/?website=${p.id}`, 'data-nav': '', class: 'btn' }, 'Open this website\'s feedback →')),
+    canEdit && blockedSection(p, reload),
     canEdit && originsSection(p, reload),
     canEdit && section('Settings',
       form(async (f) => {

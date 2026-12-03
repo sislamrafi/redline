@@ -226,6 +226,43 @@ await run('screenshots: on by default for every website, the owner can switch th
   assert.equal((await cfg()).body.screenshots, 'on');
 });
 
+await run('blocked requests: refused origins are listed, and the owner can allow or dismiss them', { REDLINEZ_ADMIN_TOKEN: 'admin-secret', REDLINEZ_RATE_PER_MINUTE: '0' }, async (app, base) => {
+  const owner = app.store.createUser({ email: 'own@blk.example', password: 'owner password' });
+  const mate = app.store.createUser({ email: 'mate@blk.example', password: 'mate password' });
+  const site = app.store.createProject({ name: 'Blk', ownerId: owner.user.id, domains: ['blk.example'] });
+  app.store.addMember(site.id, 'mate@blk.example');
+  const cfg = (origin) => fetch(`${base}/api/config?key=${site.key}`, { headers: { origin } });
+  assert.equal((await cfg('https://staging.blk.example')).status, 403);
+  assert.equal((await cfg('https://staging.blk.example')).status, 403);
+  assert.equal((await post(`${base}/api/requests`, payload(), { 'x-redlinez-key': site.key, origin: 'https://STAGING.blk.example' })).status, 403);
+  await cfg('https://evil.example:8443');
+  await cfg('javascript:alert(1)'); // not a real origin: not kept
+  await cfg('https://blk.example'); // allowed: not listed
+
+  const get = (token) => fetch(`${base}/api/projects/${site.id}`, { headers: { authorization: `Bearer ${token}` } }).then(json);
+  const blocked = (await get(owner.apiKey)).body.project.blocked;
+  assert.deepEqual(blocked.map((b) => b.origin), ['https://evil.example:8443', 'https://staging.blk.example']);
+  assert.equal(blocked.find((b) => b.origin === 'https://staging.blk.example').count, 3, 'counted, case-insensitive');
+  assert.equal(blocked.find((b) => b.origin === 'https://staging.blk.example').lastPath, '/api/requests');
+  assert.equal((await get(mate.apiKey)).body.project.blocked, undefined, 'team members do not see it');
+  const listed = (await fetch(`${base}/api/projects`, { headers: { authorization: `Bearer ${owner.apiKey}` } }).then(json)).body.projects[0];
+  assert.equal(listed.blockedCount, 2);
+
+  const act = (token, method, origin) => fetch(`${base}/api/projects/${site.id}/blocked`, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ origin }) });
+  assert.equal((await act(mate.apiKey, 'POST', 'https://staging.blk.example')).status, 403, 'a member cannot allow');
+  assert.equal((await act(owner.apiKey, 'POST', 'https://not-blocked.example')).status, 404, 'only listed origins can be allowed here');
+  const allowed = await act(owner.apiKey, 'POST', 'https://staging.blk.example');
+  assert.equal(allowed.status, 200);
+  assert.ok((await allowed.json()).project.allowedOrigins.includes('https://staging.blk.example'));
+  assert.equal((await cfg('https://staging.blk.example')).status, 200, 'works right away');
+  assert.equal((await act(owner.apiKey, 'DELETE', 'https://evil.example:8443')).status, 200);
+  assert.deepEqual((await get(owner.apiKey)).body.project.blocked, []);
+
+  // at most 50 kept per website
+  for (let i = 0; i < 60; i++) app.store.noteBlockedOrigin(site.id, `https://x${i}.example`, '/api/config');
+  assert.equal(app.store.listBlockedOrigins(site.id).length, 50);
+});
+
 await run('hosted mode: tokens, project scope, public triage, limits', { REDLINEZ_ADMIN_TOKEN: 'admin-secret', REDLINEZ_RATE_PER_MINUTE: '0' }, async (app, base) => {
   const a = app.store.createProject({ name: 'A', mode: 'public', monthlyLimit: 2, allowedOrigins: ['https://a.example'] });
   const b = app.store.createProject({ name: 'B' });

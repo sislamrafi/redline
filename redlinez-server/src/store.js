@@ -22,6 +22,7 @@ export const STATUS_LABEL = {
 export const ACTIVE = ['open', 'in_progress', 'partial'];
 export const MODES = ['dev', 'team', 'public'];
 export const SCREENSHOTS = ['on', 'off'];
+const BLOCKABLE_ORIGIN = /^https?:\/\/[a-z0-9.-]+(:\d{1,5})?$/i;
 export const ROLES = ['member', 'admin'];
 export const MARK_TYPES = ['element', 'box', 'pen', 'arrow', 'text'];
 
@@ -264,6 +265,15 @@ export class Store {
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       added_at TEXT NOT NULL,
       PRIMARY KEY (project_id, user_id))`);
+    // Pages that tried to use a website's key from an origin it does not allow: listed for the owner to allow or dismiss.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS blocked_origins (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      origin TEXT NOT NULL,
+      count INTEGER NOT NULL DEFAULT 1,
+      first_at TEXT NOT NULL,
+      last_at TEXT NOT NULL,
+      last_path TEXT,
+      PRIMARY KEY (project_id, origin))`);
     const sessCols = this.db.prepare('PRAGMA table_info(sessions)').all().map((c) => c.name);
     if (!sessCols.includes('project_id')) this.db.exec('ALTER TABLE sessions ADD COLUMN project_id TEXT');
     this.events = new EventEmitter();
@@ -357,6 +367,29 @@ export class Store {
     this.db.prepare('UPDATE projects SET name=?, mode=?, invite_token=?, allowed_origins=?, monthly_limit=?, screenshots=? WHERE id=?')
       .run(p.name, p.mode, p.inviteToken, p.allowedOrigins === '*' ? '*' : JSON.stringify(p.allowedOrigins), p.monthlyLimit, p.screenshots, id);
     return p;
+  }
+
+  // ---------- origins that were refused ----------
+  /** Note one refused request. Only well-formed origins are kept, at most 50 per website (the oldest go first). */
+  noteBlockedOrigin(projectId, origin, pathName) {
+    if (typeof origin !== 'string' || origin.length > 200 || !BLOCKABLE_ORIGIN.test(origin)) return;
+    const at = now();
+    this.db.prepare(`INSERT INTO blocked_origins (project_id, origin, count, first_at, last_at, last_path) VALUES (?,?,1,?,?,?)
+      ON CONFLICT(project_id, origin) DO UPDATE SET count = count + 1, last_at = excluded.last_at, last_path = excluded.last_path`)
+      .run(projectId, origin.toLowerCase(), at, at, str(pathName, 100) || null);
+    this.db.prepare(`DELETE FROM blocked_origins WHERE project_id = ? AND origin NOT IN
+      (SELECT origin FROM blocked_origins WHERE project_id = ? ORDER BY last_at DESC LIMIT 50)`).run(projectId, projectId);
+  }
+  /** Refused origins of a website that are still not allowed, most recent first. */
+  listBlockedOrigins(projectId) {
+    const p = this.getProject(projectId);
+    if (!p) return [];
+    return this.db.prepare('SELECT * FROM blocked_origins WHERE project_id = ? ORDER BY last_at DESC').all(projectId)
+      .filter((r) => !originAllowed(p.allowedOrigins, r.origin))
+      .map((r) => ({ origin: r.origin, count: r.count, firstAt: r.first_at, lastAt: r.last_at, lastPath: r.last_path || undefined }));
+  }
+  dismissBlockedOrigin(projectId, origin) {
+    this.db.prepare('DELETE FROM blocked_origins WHERE project_id = ? AND origin = ?').run(projectId, String(origin || '').toLowerCase());
   }
 
   deleteProject(id) {

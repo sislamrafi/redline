@@ -153,6 +153,8 @@ export function createApp(overrides = {}, env = process.env) {
   function checkOrigin(req, project) {
     const origin = req.headers.origin;
     if (originAllowed(project.allowedOrigins, origin)) return;
+    // Remember it, so the owner sees it under "Blocked requests" and can allow it with one click.
+    try { store.noteBlockedOrigin(project.id, origin, new URL(req.url, 'http://x').pathname); } catch { /* never let logging fail the request */ }
     throw new HttpError(403, `Origin ${origin || '(none)'} is not allowed for the website "${project.name}". ` +
       `Add it on ${config.baseUrl} → Websites → ${project.name} → Allowed origins.`);
   }
@@ -453,7 +455,7 @@ export function createApp(overrides = {}, env = process.env) {
     if (p.startsWith('/api/projects')) {
       if (auth.role === 'project') throw new HttpError(403, 'A project secret cannot manage websites; sign in to your account');
       const full = (pr) => ({
-        ...publicProject(pr), secret: pr.secret, inviteToken: pr.inviteToken, stats: store.projectStats(pr.id),
+        ...publicProject(pr), secret: pr.secret, inviteToken: pr.inviteToken, stats: store.projectStats(pr.id), blockedCount: store.listBlockedOrigins(pr.id).length,
         owner: pr.ownerId ? (({ id, email, name }) => ({ id, email, name }))(store.getUser(pr.ownerId) || {}) : null,
         effectiveLimit: pr.monthlyLimit ?? config.monthlyLimit,
       });
@@ -478,14 +480,14 @@ export function createApp(overrides = {}, env = process.env) {
         }
         return send(res, 201, { project: full(store.createProject({ ...fields, ownerId })) });
       }
-      const pid = /^\/api\/projects\/([\w-]+)(\/rotate|\/members(?:\/([\w-]+))?)?$/.exec(p);
+      const pid = /^\/api\/projects\/([\w-]+)(\/rotate|\/blocked|\/members(?:\/([\w-]+))?)?$/.exec(p);
       const pr = pid && store.getProject(pid[1]);
       const access = pr && (auth.role === 'admin' ? 'admin' : auth.projectIds.includes(pr.id) ? store.accessTo(auth.user, pr.id) : null);
       if (pid && !access) throw new HttpError(404, 'No such website');
       // Team members can look; owners and admins can change things.
       if (pid && !pid[2] && m === 'GET') {
         const out = { ...full(pr), access, members: store.listMembers(pr.id).map(({ id, email, name, addedAt }) => ({ id, email, name, addedAt })) };
-        if (access === 'member') { delete out.secret; delete out.inviteToken; }
+        if (access === 'member') { delete out.secret; delete out.inviteToken; } else out.blocked = store.listBlockedOrigins(pr.id);
         return send(res, 200, { project: out });
       }
       if (pid && !canManage(auth, pr)) throw new HttpError(403, 'Only the owner of this website or an admin can change it');
@@ -495,6 +497,20 @@ export function createApp(overrides = {}, env = process.env) {
           return send(res, 201, { member: { id: u.id, email: u.email, name: u.name } });
         }
         if (m === 'DELETE' && pid[3]) { store.removeMember(pr.id, pid[3]); return send(res, 200, { removed: pid[3] }); }
+        throw new HttpError(405, 'Method not allowed');
+      }
+      // Blocked requests: allow an origin (it joins the allowed origins) or dismiss it from the list.
+      if (pid && pid[2] === '/blocked') {
+        const { origin } = await readBody(req);
+        const entry = store.listBlockedOrigins(pr.id).find((b) => b.origin === String(origin || '').toLowerCase());
+        if (!entry) throw new HttpError(404, 'That origin is not in the blocked list');
+        if (m === 'POST') {
+          const list = pr.allowedOrigins === '*' ? [] : pr.allowedOrigins;
+          const updated = store.updateProject(pr.id, { allowedOrigins: [...list, entry.origin] });
+          store.dismissBlockedOrigin(pr.id, entry.origin);
+          return send(res, 200, { project: full(updated), allowed: entry.origin });
+        }
+        if (m === 'DELETE') { store.dismissBlockedOrigin(pr.id, entry.origin); return send(res, 200, { dismissed: entry.origin }); }
         throw new HttpError(405, 'Method not allowed');
       }
       if (pid && pid[2] === '/rotate' && m === 'POST') return send(res, 200, { project: full(store.rotateProjectCredential(pr.id, (await readBody(req)).which)) });

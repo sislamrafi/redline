@@ -207,3 +207,6 @@ a.btn { display: inline-block; text-decoration: none; }
 .export-status:empty { display: none; }
 .export-form .field { flex: none; }
 .export-form h2 { text-transform: none; letter-spacing: 0; color: var(--fg); }
+.box.blocked { border-color: var(--review); }
+.nowrap { white-space: nowrap; }
+a.hot { color: var(--review); font-weight: 600; }
